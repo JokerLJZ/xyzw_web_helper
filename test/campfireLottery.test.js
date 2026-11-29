@@ -25,7 +25,7 @@ function fixture(options = {}) {
         boxId = boxId === 3 ? 1 : boxId + 1;
       }
       if (options.timeout) throw new Error('请求超时');
-      return { role: { gold: 1 }, siege: { boxId } }; // Sparse write response must not replace full inventory.
+      return options.response ? options.response({ stock, boxId }) : { role: options.noEffect ? { items: { 41004: { quantity: stock } } } : { gold: 1 }, siege: { boxId } }; // Sparse write response must not replace full inventory.
     }
     throw new Error(cmd);
   };
@@ -121,4 +121,27 @@ test('注册批量和定时入口，含抽奖的定时任务不做失败自动�
   assert.match(view, /@click="batchCampfireLottery"/);
   assert.match(view.slice(view.indexOf('const getScheduledTaskFunction')), /batchCampfireLottery,/);
   assert.match(view, /\[[^\]\n]*"batchCampfireLottery"[^\]\n]*\]\.includes\(name\)\) \? 0 : 2/);
+});
+
+test('整轮只查询一次库存和篝火状态，后续复用并应用抽奖等级增量', async () => {
+  const f = fixture({ stock: 31, costs: [5, 15, 10] });
+  assert.equal((await f.run()).remaining, 1);
+  assert.deepEqual(f.calls.map(([cmd]) => cmd), ['role_getroleinfo', 'club_getinfo', 'club_draw', 'club_draw', 'club_draw']);
+});
+
+test('抽奖响应等级缺失、身份冲突或库存异常时停止，不追加查询或重发', async () => {
+  for (const response of [() => ({}), () => ({ siege: { boxId: 99 } }),
+    () => ({ role: { roleId: 456 }, siege: { boxId: 2 } }),
+    () => ({ role: { items: { 41004: { quantity: -1 } } }, siege: { boxId: 2 } })]) {
+    const f = fixture({ response });
+    await assert.rejects(f.run());
+    assert.equal(f.draws().length, 1);
+    assert.equal(f.calls.length, 3);
+  }
+});
+
+test('响应库存下降更多时缩小本轮预算', async () => {
+  const f = fixture({ response: ({ boxId }) => ({ role: { items: new Map([[41004, { quantity: 4 }]]) }, siege: { boxId } }) });
+  assert.equal((await f.run()).remaining, 4);
+  assert.equal(f.draws().length, 1);
 });

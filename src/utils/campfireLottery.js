@@ -36,10 +36,24 @@ export async function runCampfireLottery({ send, config, log = () => {} }) {
   let draws = 0, spent = 0;
   while (state.stock >= state.cost && draws < limit) {
     const before = state;
-    await send("club_draw", {});
-    state = await snapshot();
-    if (state.roleId !== before.roleId) throw new Error("抽奖后角色身份不一致，停止操作");
-    if (state.stock >= before.stock) throw new Error("抽奖后种火石库存未减少，停止本轮");
+    const response = await send("club_draw", {});
+    const role = extractRolePatch(response);
+    const siege = activityBody(response)?.siege;
+    if ((role?.roleId !== undefined && role.roleId !== 0 && role.roleId !== before.roleId) ||
+        (siege?.roleId !== undefined && siege.roleId !== 0 && siege.roleId !== before.roleId))
+      throw new Error("抽奖后角色身份不一致，停止操作");
+    // Reuse the initial budget. Missing inventory deltas are not zero inventory.
+    // Never increase this run's budget from rewards acquired during the run.
+    let remaining = before.stock - before.cost;
+    const item = mapGet(role?.items, itemId);
+    if (item !== undefined) {
+      const quantity = integer(item?.quantity, "抽奖响应库存");
+      if (quantity >= before.stock) throw new Error("抽奖后种火石库存未减少，停止本轮");
+      remaining = Math.min(remaining, quantity);
+    }
+    const chest = chests.find(row => row.id === siege?.boxId);
+    if (!chest) throw new Error("抽奖响应缺少有效篝火等级，停止本轮");
+    state = { roleId: before.roleId, stock: remaining, cost: chest.drawCost.value };
     draws++;
     spent += before.cost;
     log(`篝火第${draws}次抽奖，累计消耗${spent}个种火石，剩余${state.stock}个`);

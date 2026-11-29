@@ -399,7 +399,7 @@ export class DailyTaskRunner {
   async sendRequest(tokenId, request, command = "") {
     if (!this.restoringFormation) this.throwIfInterrupted(tokenId);
     if (this.isRunActive || this.rewardPhase) {
-      const interval = Math.max(this.rewardPhase ? 1000 : 500, Number(this.delaySettings.commandDelay) || 0);
+      const interval = Math.max(this.rewardPhase ? 1500 : 500, Number(this.delaySettings.commandDelay) || 0);
       const remaining = interval - (this.now() - (this.lastResponseAt.get(tokenId) ?? -Infinity));
       if (remaining > 0) await this.sleep(remaining);
       if (!this.restoringFormation) this.throwIfInterrupted(tokenId);
@@ -412,6 +412,10 @@ export class DailyTaskRunner {
       const response = await request();
       if (!this.restoringFormation) this.throwIfInterrupted(tokenId);
       return response;
+    } catch (error) {
+      if (!error.interrupted && command && this.rewardPhase)
+        this.log(`请求失败 [${command}]：${error.message}`, "error");
+      throw error;
     } finally {
       this.lastResponseAt.set(tokenId, this.now());
     }
@@ -497,8 +501,8 @@ export class DailyTaskRunner {
         const limited = getServerErrorCode(error) === 200400;
         const rejected = getServerErrorCode(error) === 200020;
         if (error.interrupted || (!limited && !rejected && !/请求超时/.test(error.message || ""))) throw error;
-        this.log(`${description}：${limited ? "操作太快，冷却1.5秒后核对" : rejected ? "服务器返回200020，核对是否已领取（不自动重发）" : "响应超时，核对是否已领取"}`, "warning");
-        await this.sleep(1500);
+        this.log(`${description}：${limited ? "操作太快，冷却3秒后核对" : rejected ? "服务器返回200020，核对是否已领取（不自动重发）" : "响应超时，核对是否已领取"}`, "warning");
+        await this.sleep(limited ? 3000 : 1500);
         await this.refreshServerRole(tokenId);
         const state = isClaimable();
         if (state === "claimed") {
@@ -2205,8 +2209,12 @@ export class DailyTaskRunner {
         name: weekly ? "领取周常任务奖励" : "领取日常任务奖励",
         rewardGroup: weekly ? "week" : "day",
         execute: async () => {
-          if (!pointRewardsStarted && this.roleStateDirty)
-            await this.refreshServerRole(tokenId);
+          if (!pointRewardsStarted) {
+            const remaining = 3000 - (this.now() - (this.lastResponseAt.get(tokenId) ?? -Infinity));
+            if (remaining > 0) await this.sleep(remaining);
+            this.throwIfInterrupted(tokenId);
+            if (this.roleStateDirty) await this.refreshServerRole(tokenId);
+          }
           pointRewardsStarted = true;
           const definitions = weekly
             ? this.taskConfig.weeklyRewards

@@ -787,12 +787,12 @@ function pacedRewardFixture(progress = {}) {
   return { ...f, runner, waits, timestamps };
 }
 
-test("领奖低延迟仍保证1秒间隔，日周共用查询且最终确认", async () => {
+test("领奖低延迟仍保证1.5秒间隔，日周共用查询且最终确认", async () => {
   const f = pacedRewardFixture({ 6: 3 });
   const result = await f.runner.run("account-a", {}, settings);
   const firstClaim = f.timestamps.findIndex(c => c.cmd === "task_claimdailypoint");
   for (let i = firstClaim; i < f.timestamps.length; i++)
-    assert.ok(f.timestamps[i].time - f.timestamps[i - 1].time >= 1000);
+    assert.ok(f.timestamps[i].time - f.timestamps[i - 1].time >= 1500);
   assert.equal(f.calls.filter(c => c.cmd === "role_getroleinfo").length, 4);
   assert.equal(result.remainingRewards, 0);
 });
@@ -807,7 +807,7 @@ test("领奖遵守用户设置的更长延迟", async () => {
 });
 
 for (const cmd of ["task_claimdailypoint", "task_claimdailyreward", "task_claimweekreward"]) {
-  test(`${cmd}首次限流冷却1.5秒，查询后仅重试一次`, async () => {
+  test(`${cmd}首次限流冷却3秒，查询后仅重试一次`, async () => {
     const f = pacedRewardFixture({ 6: 3 });
     const send = f.store.sendMessageWithPromise;
     let attempts = 0;
@@ -818,7 +818,7 @@ for (const cmd of ["task_claimdailypoint", "task_claimdailyreward", "task_claimw
     };
     const result = await f.runner.run("account-a", {}, settings);
     assert.equal(attempts, cmd === "task_claimdailypoint" ? 2 : 3);
-    assert.ok(f.waits.includes(1500));
+    assert.ok(f.waits.includes(3000));
     assert.equal(f.calls.filter(c => c.cmd === "role_getroleinfo").length, 5);
     assert.equal(result.incomplete, 0);
   });
@@ -1306,4 +1306,24 @@ test("珍宝阁其他查询错误、停止及领奖阶段未开启仍抛出", as
     await assert.rejects(f.runner().claimCollectionFreeRewardIfAvailable("account-a"), e => e === error);
     if (cmd === "collection_goodslist") assert.equal(f.calls.some(c => c.cmd === "collection_claimfreereward"), false);
   }
+});
+
+
+test("积分领取后距最后响应至少3秒才查询活跃奖励状态", async () => {
+  const f = pacedRewardFixture({ 6: 3 });
+  await f.runner.run("account-a", {}, settings);
+  const lastPoint = f.timestamps.findLastIndex(c => c.cmd === "task_claimdailypoint");
+  assert.ok(lastPoint >= 0);
+  assert.equal(f.timestamps[lastPoint + 1].cmd, "role_getroleinfo");
+  assert.ok(f.timestamps[lastPoint + 1].time - f.timestamps[lastPoint].time >= 3000);
+});
+
+test("角色查询限流日志包含具体失败指令", async () => {
+  const f = pacedRewardFixture();
+  f.store.sendGetRoleInfo = async () => { throw new Error("服务器错误: 200400 - 操作太快"); };
+  const logs = [];
+  f.runner.rewardPhase = true;
+  f.runner.callbacks = { onLog: entry => logs.push(entry.message) };
+  await assert.rejects(f.runner.refreshServerRole("account-a"));
+  assert.ok(logs.some(message => message.includes("请求失败 [role_getroleinfo]")));
 });
