@@ -4312,8 +4312,10 @@ const isWarGuessActivityOpen = computed(() => {
 
   const fourthSunday = getFourthSundayOfMonth();
 
-  // 检查是否是今天
-  if (now.getDate() !== fourthSunday.getDate()) return false;
+  // 每月第四个、第五个周日开放
+  const isFourthSunday = now.getDate() === fourthSunday.getDate();
+  const isFifthSunday = now.getDay() === 0 && now.getDate() >= 29;
+  if (!isFourthSunday && !isFifthSunday) return false;
 
   // 检查时间 00:00 - 19:55
   const hour = now.getHours();
@@ -4329,7 +4331,7 @@ const warGuessActivityTip = computed(() => {
   const fourthSunday = getFourthSundayOfMonth();
   const month = fourthSunday.getMonth() + 1;
   const date = fourthSunday.getDate();
-  return `月赛助威仅在每月第四个周日 (${month}月${date}日) 00:00-19:55 开放`;
+  return `月赛助威仅在每月第四个周日 (${month}月${date}日) 和第五个周日（如有）00:00-19:55 开放`;
 });
 
 const selectedTokens = ref([]);
