@@ -3,6 +3,12 @@
 本文基于 2026-10-11 对本仓库的检查。后续涉及游戏接口的功能，先从 `public/game/` 查询，不再默认先查询旧 GitHub API 采集库。该规则已写入仓库 `AGENTS.md`。
 
 
+## 2026-11-30 积分领取后的角色查询限流
+
+按本地入口请求 hortor、0.36.0-android 清单，返回 COMMIT_ID `311d7c2a`、game `8bfca`、launcher `3d342`、config `98f6d`。解码当前 game 后核对到 taskOver 调用 TaskService.claimDailyPoint 并传 taskId，日、周积分档位分别调用 claimDailyReward 和 claimWeekReward 并传 rewardId。
+
+用户日志中返回 200400 的指令为 role_getroleinfo。项目在领取积分后查询角色以判断可领档位。此次调整只涉及这类领奖阶段角色快照查询的错误恢复。6 秒为项目重试等待时间，服务器限流窗口及当前成功响应体未在线验证。
+
 ## 2026-11-20：每日任务配置直链404的同版本备用来源
 
 - 本次清单参数 `platform=hortor&version=0.36.0-android`，COMMIT_ID `6f2973f5`，game `57a46`、launcher `3af4e`、config `2938b`、codeVersion `2.55.2`、dataBundleVer `152261a3c8`。这些值是分析快照，代码按本地入口及实时清单解析，不固定哈希。

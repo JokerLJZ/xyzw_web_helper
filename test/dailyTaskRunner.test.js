@@ -1318,6 +1318,23 @@ test("积分领取后距最后响应至少3秒才查询活跃奖励状态", asyn
   assert.ok(f.timestamps[lastPoint + 1].time - f.timestamps[lastPoint].time >= 3000);
 });
 
+test("积分后查询限流只重试查询，恢复后继续领取活跃奖励", async () => {
+  const f = pacedRewardFixture({ 6: 3 });
+  const read = f.store.sendGetRoleInfo;
+  let limited = false;
+  f.store.sendGetRoleInfo = async (...args) => {
+    if (!limited && f.timestamps.at(-1)?.cmd === "task_claimdailypoint") {
+      limited = true;
+      throw new Error("服务器错误: 200400 - 操作太快");
+    }
+    return read(...args);
+  };
+  const result = await f.runner.run("account-a", {}, settings);
+  assert.ok(f.waits.includes(6000));
+  assert.equal(f.calls.filter(c => c.cmd === "task_claimdailypoint").length, 1);
+  assert.equal(result.remainingRewards, 0);
+});
+
 test("角色查询限流日志包含具体失败指令", async () => {
   const f = pacedRewardFixture();
   f.store.sendGetRoleInfo = async () => { throw new Error("服务器错误: 200400 - 操作太快"); };
@@ -1325,5 +1342,5 @@ test("角色查询限流日志包含具体失败指令", async () => {
   f.runner.rewardPhase = true;
   f.runner.callbacks = { onLog: entry => logs.push(entry.message) };
   await assert.rejects(f.runner.refreshServerRole("account-a"));
-  assert.ok(logs.some(message => message.includes("请求失败 [role_getroleinfo]")));
+  assert.equal(logs.filter(message => message.includes("请求失败 [role_getroleinfo]")).length, 2);
 });

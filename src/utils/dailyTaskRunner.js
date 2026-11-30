@@ -1442,10 +1442,20 @@ export class DailyTaskRunner {
   async refreshServerRole(tokenId) {
     try {
       this.throwIfInterrupted(tokenId);
-      const response = await this.sendRequest(tokenId, () =>
+      const readRole = () => this.sendRequest(tokenId, () =>
         this.tokenStore.sendGetRoleInfo(tokenId, {}, 2),
         "role_getroleinfo",
       );
+      let response;
+      try {
+        response = await readRole();
+      } catch (error) {
+        if (!this.rewardPhase || error.interrupted || getServerErrorCode(error) !== 200400) throw error;
+        this.log("领奖阶段角色查询受到限流，等待6秒后重新查询一次", "warning");
+        await this.sleep(6000);
+        this.throwIfInterrupted(tokenId);
+        response = await readRole();
+      }
       await this.sleep(this.delaySettings.commandDelay);
       this.throwIfInterrupted(tokenId);
       const role = normalizeDailyRoleSnapshot(extractRolePatch(response));
