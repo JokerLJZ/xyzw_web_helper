@@ -3250,7 +3250,7 @@ export function createTasksItem(deps) {
     });
   };
 
-  const adjustMainLevelFormation = async (tokenId, tokenName, initialRoleInfo = null) => {
+  const adjustMainLevelFormation = async (tokenId, tokenName, initialRoleInfo = null, diaochanBoss = false) => {
     const roleInfo = initialRoleInfo || await queryFormationRole(tokenId, tokenName);
     const ownedHeroIds = new Set(
       Object.values(roleInfo?.role?.heroes || {}).map((hero) =>
@@ -3259,7 +3259,7 @@ export function createTasksItem(deps) {
     );
     const targetHeroes = [
       { heroId: 107, slot: 0 },
-      { heroId: 110, slot: 1 },
+      { heroId: diaochanBoss ? 210 : 110, slot: 1 },
       { heroId: 104, slot: 2 },
       { heroId: 106, slot: 3 },
       { heroId: ownedHeroIds.has(223) ? 223 : 204, slot: 4 },
@@ -3268,7 +3268,7 @@ export function createTasksItem(deps) {
       tokenId,
       tokenName,
       targetHeroes,
-      formationName: "推图默认阵容",
+      formationName: diaochanBoss ? "貂蝉Boss阵容" : "推图默认阵容",
       initialRoleInfo: roleInfo,
     });
   };
@@ -3487,11 +3487,13 @@ export function createTasksItem(deps) {
   /** 小号推图准备：按拥有情况升级武将并设置默认推图阵容。 */
   const batchAdjustBeginnerFormation = () => batchAdjustMainLevelFormation(true);
 
-  const batchAdjustMainLevelFormation = async (beginner = false) => {
+  const batchAdjustDiaochanBossFormation = () => batchAdjustMainLevelFormation(false, true);
+
+  const batchAdjustMainLevelFormation = async (beginner = false, diaochanBoss = false) => {
     beginner = beginner === true;
     if (selectedTokens.value.length === 0) return;
 
-    const upgradeGroups = beginner ? [
+    const upgradeGroups = diaochanBoss ? [{ targetLevel: 250, heroIds: [210] }] : beginner ? [
       { targetLevel: 2400, heroIds: [107] },
       { targetLevel: 750, heroIds: [117, 110, 202, 101] },
     ] : [
@@ -3540,6 +3542,13 @@ export function createTasksItem(deps) {
             if (!ownershipResult.owned) continue;
 
             try {
+              if (diaochanBoss && Number(getHeroFromRoleInfo(roleInfo, heroId)?.level) > 250) {
+                await runFormationCommand(tokenId, tokenName, "hero_rebirth", { heroId }, "重置貂蝉等级");
+                roleInfo = await queryFormationRole(tokenId, tokenName);
+                if (Number(getHeroFromRoleInfo(roleInfo, heroId)?.level) !== 1) {
+                  throw new Error("貂蝉重置未确认");
+                }
+              }
               const result = await upgradeSingleHero(
                 tokenId,
                 tokenName,
@@ -3605,9 +3614,9 @@ export function createTasksItem(deps) {
               refreshed = await queryFormationRole(tokenId, tokenName);
               if (Number(refreshed.role?.lordWeaponId) !== 0) throw new Error("玩具卸下未确认");
             }
-          } else await adjustMainLevelFormation(tokenId, tokenName, roleInfo);
+          } else await adjustMainLevelFormation(tokenId, tokenName, roleInfo, diaochanBoss);
         }
-        tokenStatus.value[tokenId] = shouldStop.value ? "stopped" : cultivationFailed ? "failed" : "completed";
+        tokenStatus.value[tokenId] = shouldStop.value ? "stopped" : (cultivationFailed || (diaochanBoss && cultivationIncomplete)) ? "failed" : "completed";
         if ((cultivationIncomplete || cultivationFailed) && !shouldStop.value) addLog({
           time: new Date().toLocaleTimeString(),
           message: `${tokenName} ${beginner ? "入门阵容" : "推图准备"}部分完成：阵容已调整，部分培养未完成`,
@@ -7027,6 +7036,7 @@ export function createTasksItem(deps) {
     batchAdjustEarlyMainLevelFormation,
     batchAdjustMainLevelFormation,
     batchAdjustBeginnerFormation,
+    batchAdjustDiaochanBossFormation,
     batchEmptyFormation,
     batchBookUpgrade,
     batchClaimStarRewards,

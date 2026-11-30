@@ -33,7 +33,8 @@ function fixture(early, failQueries = 0, upgrade = false, failAfterApplied = fal
       },
       async sendMessageWithPromise(id, cmd, params) {
         commands.push({ cmd, params });
-        if (cmd === "lordweapon_changedefaultweapon") role.lordWeaponId = params.weaponId;
+        if (cmd === "hero_rebirth") { role.heroes[params.heroId].level = 1; role.heroes[params.heroId].order = 0; }
+        else if (cmd === "lordweapon_changedefaultweapon") role.lordWeaponId = params.weaponId;
         else if (cmd === "hero_heroupgradelevel") role.heroes[params.heroId].level += params.upgradeNum;
         else if (cmd === "hero_heroupgradeorder") role.heroes[params.heroId].order++;
         else if (cmd === "hero_gobackbattle") {
@@ -50,7 +51,7 @@ function fixture(early, failQueries = 0, upgrade = false, failAfterApplied = fal
     },
   };
   const tasks = createTasksItem(deps);
-  return { role, queries, commands, logs, deps, run: () => early ? tasks.batchAdjustEarlyMainLevelFormation() : tasks.batchAdjustMainLevelFormation() };
+  return { role, queries, commands, logs, deps, tasks, run: () => early ? tasks.batchAdjustEarlyMainLevelFormation() : tasks.batchAdjustMainLevelFormation() };
 }
 for (const early of [true, false]) {
   const title = early ? "前期阵容" : "默认阵容";
@@ -172,4 +173,22 @@ test("入门阵容吕布只升至2400级，四名辅助只升至750级", async (
   await createTasksItem(f.deps).batchAdjustBeginnerFormation();
   assert.deepEqual([107,117,110,202,101].map(id => f.role.heroes[id].level), [2400,750,750,750,750]);
   assert.equal(f.deps.tokenStatus.value.a, "completed");
+}));
+
+test("貂蝉Boss阵容将默认二号位替换为250级貂蝉", async () => immediateTimers(async () => {
+  const f = fixture(false);
+  f.role.heroes[210].level = 250;
+  await f.tasks.batchAdjustDiaochanBossFormation();
+  assert.equal(f.role.heroes[210].battleTeamSlot, 1);
+  assert.equal(f.role.heroes[110].battleTeamSlot, -1);
+  assert.equal(f.role.heroes[210].level, 250);
+  assert.equal(f.commands.some(c => c.cmd === "hero_rebirth"), false);
+}));
+
+test("貂蝉超过250级先重置再升级，资源不足不虚报达标", async () => immediateTimers(async () => {
+  const f = fixture(false);
+  await f.tasks.batchAdjustDiaochanBossFormation();
+  assert.equal(f.commands.filter(c => c.cmd === "hero_rebirth").length, 1);
+  assert.equal(f.role.heroes[210].level, 1);
+  assert.notEqual(f.deps.tokenStatus.value.a, "completed");
 }));
