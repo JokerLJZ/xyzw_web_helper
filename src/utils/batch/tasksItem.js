@@ -3232,6 +3232,13 @@ export function createTasksItem(deps) {
         `${HERO_DICT[invalidTarget.heroId]?.name || invalidTarget.heroId}未处于${invalidTarget.slot + 1}号位`,
       );
     }
+    const wrongLevel = targetHeroes.find(
+      (target) => target.requiredLevel != null &&
+        Number(getHeroFromRoleInfo(verifiedRoleInfo, target.heroId)?.level) !== target.requiredLevel,
+    );
+    if (wrongLevel) {
+      throw new Error(`${HERO_DICT[wrongLevel.heroId]?.name}未确认达到${wrongLevel.requiredLevel}级`);
+    }
     const extraHero = verifiedHeroes.find(
       (hero) => !targetHeroIds.has(hero.heroId),
     );
@@ -3259,7 +3266,7 @@ export function createTasksItem(deps) {
     );
     const targetHeroes = [
       { heroId: 107, slot: 0 },
-      { heroId: diaochanBoss ? 210 : 110, slot: 1 },
+      diaochanBoss ? { heroId: 210, slot: 1, requiredLevel: 250 } : { heroId: 110, slot: 1 },
       { heroId: 104, slot: 2 },
       { heroId: 106, slot: 3 },
       { heroId: ownedHeroIds.has(223) ? 223 : 204, slot: 4 },
@@ -3271,6 +3278,28 @@ export function createTasksItem(deps) {
       formationName: diaochanBoss ? "貂蝉Boss阵容" : "推图默认阵容",
       initialRoleInfo: roleInfo,
     });
+  };
+
+  const resetDiaochanForBoss = async (tokenId, tokenName, roleInfo) => {
+    const heroId = 210;
+    const team = getRoleTeamHeroes(roleInfo);
+    const diaochan = team.find((hero) => hero.heroId === heroId);
+    if (diaochan) {
+      if (team.length === 1) throw new Error("貂蝉是唯一上阵咸将，无法下阵重置");
+      if (shouldStop.value) throw new Error("任务已停止");
+      await runFormationCommand(tokenId, tokenName, "hero_gobackbattle", { slot: diaochan.slot }, "貂蝉下阵");
+      roleInfo = await queryFormationRole(tokenId, tokenName);
+    }
+    const slot = getHeroFromRoleInfo(roleInfo, heroId)?.battleTeamSlot;
+    if (slot == null || !(Number(slot) < 0)) throw new Error("貂蝉下阵未确认");
+    if (shouldStop.value) throw new Error("任务已停止");
+    await runFormationCommand(tokenId, tokenName, "hero_rebirth", { heroId }, "重置貂蝉等级");
+    const resetRoleInfo = await queryFormationRole(tokenId, tokenName);
+    const resetHero = getHeroFromRoleInfo(resetRoleInfo, heroId);
+    if (Number(resetHero?.level) !== 1 || Number(resetHero?.order) !== 0) {
+      throw new Error("貂蝉重置未确认恢复至1级0阶");
+    }
+    return resetRoleInfo;
   };
 
   const adjustEarlyMainLevelFormation = async (
@@ -3539,15 +3568,14 @@ export function createTasksItem(deps) {
               roleInfo,
             );
             roleInfo = ownershipResult.roleInfo;
-            if (!ownershipResult.owned) continue;
+            if (!ownershipResult.owned) {
+              if (diaochanBoss) throw new Error("貂蝉未获得，无法调整Boss阵容");
+              continue;
+            }
 
             try {
-              if (diaochanBoss && Number(getHeroFromRoleInfo(roleInfo, heroId)?.level) > 250) {
-                await runFormationCommand(tokenId, tokenName, "hero_rebirth", { heroId }, "重置貂蝉等级");
-                roleInfo = await queryFormationRole(tokenId, tokenName);
-                if (Number(getHeroFromRoleInfo(roleInfo, heroId)?.level) !== 1) {
-                  throw new Error("貂蝉重置未确认");
-                }
+              if (diaochanBoss && Number(getHeroFromRoleInfo(roleInfo, heroId)?.level) > group.targetLevel) {
+                roleInfo = await resetDiaochanForBoss(tokenId, tokenName, roleInfo);
               }
               const result = await upgradeSingleHero(
                 tokenId,
@@ -3557,8 +3585,13 @@ export function createTasksItem(deps) {
                 roleInfo,
               );
               roleInfo = result.roleInfo;
+              if (diaochanBoss && !shouldStop.value &&
+                  Number(getHeroFromRoleInfo(roleInfo, heroId)?.level) !== group.targetLevel) {
+                throw new Error(`貂蝉未确认达到${group.targetLevel}级${result.stopReason ? `（${result.stopReason}）` : ""}`);
+              }
               if (!result.reachedTarget) cultivationIncomplete = true;
             } catch (error) {
+              if (diaochanBoss) throw error;
               cultivationFailed = true;
               addLog({
                 time: new Date().toLocaleTimeString(),
@@ -3623,11 +3656,11 @@ export function createTasksItem(deps) {
           type: "info",
         });
       } catch (error) {
-        tokenStatus.value[tokenId] = "failed";
+        tokenStatus.value[tokenId] = diaochanBoss && shouldStop.value ? "stopped" : "failed";
         addLog({
           time: new Date().toLocaleTimeString(),
-          message: `${tokenName} ${beginner ? "入门阵容" : "小号推图准备"}失败: ${error.message || "未知错误"}`,
-          type: "error",
+          message: `${tokenName} ${diaochanBoss ? "貂蝉Boss阵容" : beginner ? "入门阵容" : "小号推图准备"}${diaochanBoss && shouldStop.value ? "已停止" : `失败：${error.message || "未知错误"}`}`,
+          type: diaochanBoss && shouldStop.value ? "info" : "error",
         });
       } finally {
         tokenStore.closeWebSocketConnection(tokenId);
@@ -3638,7 +3671,7 @@ export function createTasksItem(deps) {
     await Promise.all(taskPromises);
     isRunning.value = false;
     currentRunningTokenId.value = null;
-    message.info(`${beginner ? "入门阵容" : "小号推图默认阵容"}任务结束，请查看各账号结果`);
+    message.info(`${diaochanBoss ? "貂蝉Boss阵容" : beginner ? "入门阵容" : "小号推图默认阵容"}任务结束，请查看各账号结果`);
   };
 
   /**

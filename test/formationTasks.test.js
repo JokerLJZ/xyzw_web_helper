@@ -33,7 +33,12 @@ function fixture(early, failQueries = 0, upgrade = false, failAfterApplied = fal
       },
       async sendMessageWithPromise(id, cmd, params) {
         commands.push({ cmd, params });
-        if (cmd === "hero_rebirth") { role.heroes[params.heroId].level = 1; role.heroes[params.heroId].order = 0; }
+        if (cmd === "hero_rebirth") {
+          const hero = role.heroes[params.heroId];
+          if (hero.battleTeamSlot >= 0) throw new Error("400100 - 已经上阵咸将");
+          hero.level = 1;
+          hero.order = 0;
+        }
         else if (cmd === "lordweapon_changedefaultweapon") role.lordWeaponId = params.weaponId;
         else if (cmd === "hero_heroupgradelevel") role.heroes[params.heroId].level += params.upgradeNum;
         else if (cmd === "hero_heroupgradeorder") role.heroes[params.heroId].order++;
@@ -190,5 +195,40 @@ test("貂蝉超过250级先重置再升级，资源不足不虚报达标", async
   await f.tasks.batchAdjustDiaochanBossFormation();
   assert.equal(f.commands.filter(c => c.cmd === "hero_rebirth").length, 1);
   assert.equal(f.role.heroes[210].level, 1);
-  assert.notEqual(f.deps.tokenStatus.value.a, "completed");
+  assert.equal(f.role.heroes[110].battleTeamSlot, 1);
+  assert.equal(f.deps.tokenStatus.value.a, "failed");
+  assert.ok(f.logs.some(log => log.message.includes("貂蝉未确认达到250级")));
+}));
+
+test("已上阵的900级貂蝉先下阵再重置，升到250级后回到二号位", async () => immediateTimers(async () => {
+  const f = fixture(false, 0, false, true);
+  f.role.heroes[110].battleTeamSlot = -1;
+  f.role.heroes[210].battleTeamSlot = 1;
+  f.role.gold = 1e12;
+  f.role.items[1003] = { quantity: 1e6 };
+  await f.tasks.batchAdjustDiaochanBossFormation();
+  assert.deepEqual(f.commands.slice(0, 2), [
+    { cmd: "hero_gobackbattle", params: { slot: 1 } },
+    { cmd: "hero_rebirth", params: { heroId: 210 } },
+  ]);
+  assert.equal(f.commands.filter(c => c.cmd === "hero_gobackbattle").length, 1);
+  assert.deepEqual(f.commands.at(-1), { cmd: "hero_gointobattle", params: { heroId: 210, slot: 1 } });
+  assert.equal(f.role.heroes[210].level, 250);
+  assert.equal(f.role.heroes[210].battleTeamSlot, 1);
+  assert.equal(f.deps.tokenStatus.value.a, "completed");
+}));
+
+test("貂蝉下阵未确认时停止本账号，保留原阵容", async () => immediateTimers(async () => {
+  const f = fixture(false);
+  f.role.heroes[110].battleTeamSlot = -1;
+  f.role.heroes[210].battleTeamSlot = 1;
+  f.deps.tokenStore.sendMessageWithPromise = async (_id, cmd, params) => {
+    f.commands.push({ cmd, params });
+    return {};
+  };
+  await f.tasks.batchAdjustDiaochanBossFormation();
+  assert.deepEqual(f.commands, [{ cmd: "hero_gobackbattle", params: { slot: 1 } }]);
+  assert.equal(f.role.heroes[210].level, 900);
+  assert.equal(f.deps.tokenStatus.value.a, "failed");
+  assert.ok(f.logs.some(log => log.message.includes("貂蝉下阵未确认")));
 }));

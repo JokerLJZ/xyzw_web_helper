@@ -2,6 +2,14 @@
 
 本文基于 2026-10-11 对本仓库的检查。后续涉及游戏接口的功能，先从 `public/game/` 查询，不再默认先查询旧 GitHub API 采集库。该规则已写入仓库 `AGENTS.md`。
 
+## 2026-12-02 貂蝉 Boss 阵容重置
+
+由 `public/game/index.html` 引用的 defines 和 main 解析 manifest 地址及解码方法，按 `platform=hortor&version=0.36.0-android` 获取 COMMIT_ID `311d7c2a`、codeVersion `2.56.2`、game `8bfca`、launcher `3d342`、协议 `823d5`、config `98f6d`。250 级是本工具的阵容目标。
+
+- game 中的阵容操作分支检查 `heroTeamSorting.length > 1`，先调用 `HeroModule.sendGoBackBattle(battleTeamSlot)`，再按 `needReborn` 调用 `sendHeroReborn(heroId)`。`isInBattleTeam()` 以 `battleTeamSlot >= 0` 判断上阵，站位从 0 开始。
+- 下阵通过 `NetworkManager.sendAsync` 发送 `hero_gobackbattle({ slot })`。重生通过 `HeroService.rebirth({ heroId })` 发送 `hero_rebirth`，官方界面成功时读取 `getData().reward`。协议包的命令表也映射了上阵 `hero_gointobattle({ slot, heroId })`、升级 `hero_heroupgradelevel({ heroId, upgradeNum })` 和进阶 `hero_heroupgradeorder({ heroId })`。
+- 现场日志的 `400100 已经上阵咸将` 与旧流程直接重生相符。修复后逐账号用角色快照确认已下阵、已重置为 1 级 0 阶、已达到 250 级，最终再次确认二号位及等级。模拟回归覆盖下阵回包超时但已生效、下阵未生效和培养资源不足。33 项相关测试通过，生产构建通过。尚未验证真实账号成功回包。
+- 游戏更新后重新获取清单，复核阵容下阵条件、`HeroModule` 调用顺序和协议包命令表，按当前角色快照确认各阶段。
 
 ## 2026-11-30 积分领取后的角色查询限流
 
