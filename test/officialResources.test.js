@@ -51,3 +51,20 @@ test('gameTables JSON refuses level or language versions from another release', 
     await assert.rejects(loadOfficialTaskConfig('gameTables-check-'+name, fetcher, {gameTables:true}), /版本不一致/);
   }
 });
+
+test('JSON modes prefer the account data bundle when the manifest config hash differs', async () => {
+  const version = 'account-version';
+  const fixture = officialConfigFetch(version, { PrivilegeConf: {} }, {}, { ItemNames: {} });
+  const indexes = [];
+  const fetcher = async (url, ...args) => {
+    if (url.includes('/remote/config/config.')) indexes.push(url.split('/').at(-1));
+    return fixture(url, ...args);
+  };
+  for (const options of [{}, { language: true }, { gameTables: true }]) {
+    const config = await loadOfficialTaskConfig(version, fetcher, options);
+    assert.equal(config.COMMIT_ID, version);
+    assert.ok(config.PrivilegeConf);
+    if (options.language || options.gameTables) assert.ok(config.ItemNames);
+  }
+  assert.deepEqual(indexes, Array(3).fill(`config.${version}.json`));
+});

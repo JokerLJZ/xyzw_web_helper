@@ -173,7 +173,7 @@ test("duplicate point-reward IDs are rejected before duplicate claims can be sch
   }
 });
 
-test("directly loads current manifest assets and caches only validated matching versions", async () => {
+test("falls back to current manifest assets on a missing data bundle and caches the validated result", async () => {
   const calls = [];
   const version = "fallback-current";
   const fetchConfig = async (url) => {
@@ -183,6 +183,7 @@ test("directly loads current manifest assets and caches only validated matching 
     if (url.endsWith("index.html")) return { ok: true, text: async () => '<script src="game-defines.current.js"></script>' };
     if (url.endsWith(".js")) return { ok: true, text: async () => "gt.REMOTE_MANIFEST_VERSION = '0.36.0-android'" };
     if (url.includes("/manifest?")) return result({ body: { dataBundleVer: version, bundleVers: JSON.stringify({ config: "current" }) } });
+    if (url.endsWith(`config.${version}.json`)) return { ok: false, status: 404 };
     if (url.endsWith("config.current.json")) return result({
       paths: { 0: ["config", 0], 1: ["config_ap", 0] }, types: ["cc.JsonAsset"],
       uuids: ["26o/E4KtRL9qAK/uLSVEKB", "18WuPN/WlMS7LJskr2jYL0"],
@@ -196,6 +197,8 @@ test("directly loads current manifest assets and caches only validated matching 
   const config = await loadDailyTaskConfig(store, "a", fetchConfig);
   assert.equal(config.tasks.length, 3);
   assert.equal(config.bossLoop[1].id, 1);
+  assert.deepEqual(calls.filter((url) => url.includes("/remote/config/config.")).map((url) => url.split("/").at(-1)),
+    [`config.${version}.json`, "config.current.json"]);
   assert.ok(calls.some((url) => url.includes("26a3f138-2ad4-4bf6-a00a-fee2d2544281.main.json")));
   const count = calls.length;
   await loadDailyTaskConfig(store, "b", fetchConfig);
@@ -211,7 +214,7 @@ for (const mismatch of ["manifest", "content", "extra", "shape"]) {
       if (url.endsWith("index.html")) return { ok: true, text: async () => '<script src="game-defines.current.js"></script>' };
       if (url.endsWith(".js")) return { ok: true, text: async () => "REMOTE_MANIFEST_VERSION='0.36.0-android'" };
       if (url.includes("/manifest?")) return result({ body: { dataBundleVer: mismatch === "manifest" ? "old" : "expected", bundleVers: { config: "current" } } });
-      if (url.endsWith("config.current.json")) return result({
+      if (url.endsWith("config.expected.json")) return result({
         paths: { 0: ["config", 0], 1: ["config_ap", 0] }, types: ["cc.JsonAsset"],
         uuids: ["26o/E4KtRL9qAK/uLSVEKB", "18WuPN/WlMS7LJskr2jYL0"], versions: { import: [0, "main", 1, "extra"] },
       });

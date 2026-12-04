@@ -463,7 +463,7 @@ test("逐鹿盐山直接读取同版本配置包，失败可重试且不缓存�
     if (url.endsWith("index.html")) return { ok: true, text: async () => '<script src="game-defines.current.js"></script>' };
     if (url.endsWith(".js")) return { ok: true, text: async () => "REMOTE_MANIFEST_VERSION='0.36.0-android'" };
     if (url.includes("manifest?")) return json({ body: { dataBundleVer: version, bundleVers: { config: "current" } } });
-    if (url.endsWith("config.current.json")) return json({
+    if (url.endsWith(`config.${version}.json`)) return json({
       paths: { 0: ["config", 0], 1: ["config_ap", 0] }, types: ["cc.JsonAsset"],
       uuids: ["26o/E4KtRL9qAK/uLSVEKB", "18WuPN/WlMS7LJskr2jYL0"], versions: { import: [0, "main", 1, "extra"] },
     });

@@ -19,7 +19,16 @@ async function readOfficialTaskConfig(version, fetchConfig, { language = false, 
   const raw = manifest.body.bundleVers;
   const bundles = typeof raw === "string" ? JSON.parse(raw) : raw;
   if (!safeVersion(bundles?.config)) throw new Error("官方配置包版本无效");
-  const bundle = await (await request(`${CDN}/remote/config/config.${gameTables ? version : bundles.config}.json`)).json();
+  const bundleUrl = (hash) => `${CDN}/remote/config/config.${hash}.json`;
+  // The launcher selects the data-version bundle for production JSON tables.
+  const preferredHash = binary && !gameTables ? bundles.config : version;
+  const response = await fetchConfig(bundleUrl(preferredHash), { signal: AbortSignal.timeout(30000) });
+  let bundleResponse = response;
+  if (!binary && !gameTables && response.status === 404 && preferredHash !== bundles.config) {
+    bundleResponse = await request(bundleUrl(bundles.config));
+  }
+  if (!bundleResponse.ok) throw new Error(`配置资源读取失败（HTTP ${bundleResponse.status}）`);
+  const bundle = await bundleResponse.json();
   const readAsset = async (name) => {
     const entry = Object.entries(bundle.paths || {}).find(([, path]) =>
       path?.[0] === name && bundle.types?.[path[1]] === (name.endsWith("c") ? "cc.BufferAsset" : "cc.JsonAsset"));

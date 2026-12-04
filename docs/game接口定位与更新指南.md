@@ -2,6 +2,13 @@
 
 本文基于 2026-10-11 对本仓库的检查。后续涉及游戏接口的功能，先从 `public/game/` 查询，不再默认先查询旧 GitHub API 采集库。该规则已写入仓库 `AGENTS.md`。
 
+## 2026-12-04 多任务共用配置版本冲突
+
+- 从本地 `index.html`、`game-defines.a175e.js` 和 `main.2a00e.js` 追踪清单请求、CDN 路径及 XXTEA 解码。实时清单参数为 `platform=hortor&version=0.36.0-android`，发布提交 `ab3862b3`，业务版本 `2.57.2`，launcher `52a6e`，game `325f3`，协议资源 `4a0ef`，config 哈希 `01298`，数据版本 `f086ba2253`。
+- 解码 launcher 后确认，生产环境使用远程配置时会以 `urlCfgVer || dataBundleVer` 设置 `bundleVersions.config`。实测 `config.01298.json` 索引指向的主 JSON 内部版本是 `6b23bac439`，能复现日志。 `config.f086ba2253.json` 的主 JSON 通过版本校验，普通、带语言、全表三种加载模式均通过，并读到怪异塔使用的 `PrivilegeConf` 和 10 项每日任务定义。
+- 共用加载器将账号版本作为 JSON 索引首选。普通 JSON 索引返回 404 时，可用清单哈希索引继续读取，仍要求整组资产通过既有校验。配置直链实测 404。两个索引里的二进制主配置版本都与账号不同，二进制加载仍按原规则拒绝。
+- 游戏更新后可用同一流程核对 launcher 的配置索引选择，再比对两种 CDN 索引指向的主配置版本。此次仅验证公开资源及本地回归，未发起账号任务请求。
+
 ## 2026-12-02 貂蝉 Boss 阵容重置
 
 由 `public/game/index.html` 引用的 defines 和 main 解析 manifest 地址及解码方法，按 `platform=hortor&version=0.36.0-android` 获取 COMMIT_ID `311d7c2a`、codeVersion `2.56.2`、game `8bfca`、launcher `3d342`、协议 `823d5`、config `98f6d`。250 级是本工具的阵容目标。
