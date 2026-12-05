@@ -37,8 +37,42 @@ export const bossTimesOptions = [0, 1, 2, 3, 4].map((v) => ({
   value: v,
 }));
 
+export const scheduledTaskEffects = {
+  batchApexGuess: "按原策略参与逐鹿盐山竞猜，依据活动开放状态执行",
+  legionStoreBuySkinCoins: "消耗俱乐部商店货币，本轮最多购买 5 次皮肤币",
+  batchAutoStarBook: "消耗可用升星材料并领取图鉴奖励",
+  batchAdjustDiaochanBossFormation: "调整阵容；超过 250 级的貂蝉经确认下阵后重置并升回 250 级",
+  batchAdjustBeginnerFormation: "培养指定武将、切换入门阵容并卸下玩具",
+  batchEmptyFormation: "保留一名紫将，并卸下玩具和宠物",
+  batchUpgradeShoeToy: "按原条件临时换阵并消耗材料升级皮鞋，结束后尝试恢复推图阵容",
+  batchUpgradeLordTo6000: "消耗金币和进阶石，主公达到 6000 级或资源不足时停止",
+};
+
+export function requiresScheduleConfirmation(taskName) {
+  return Object.hasOwn(scheduledTaskEffects, taskName);
+}
+
+const scheduledTasksWithoutAccountRetry = new Set([
+  "batchApexShopExchange", "batchCheerShopPurchase", "batchCampfireLottery",
+  "batchLegacyFullGift", "batchAutoFeudatory", "batchReleaseFeudatory",
+  ...Object.keys(scheduledTaskEffects),
+]);
+
+export function getScheduledTaskRetryRounds(task) {
+  return task.manual || task.recovered ||
+    task.selectedTasks.some(name => scheduledTasksWithoutAccountRetry.has(name)) ? 0 : 2;
+}
+
 // 可用的定时任务列表
 export const availableTasks = [
+  { label: "逐鹿盐山竞猜", value: "batchApexGuess" },
+  { label: "一键购买俱乐部5皮肤币", value: "legionStoreBuySkinCoins" },
+  { label: "自动升星图鉴", value: "batchAutoStarBook" },
+  { label: "貂蝉Boss阵容", value: "batchAdjustDiaochanBossFormation" },
+  { label: "入门阵容", value: "batchAdjustBeginnerFormation" },
+  { label: "无将阵容", value: "batchEmptyFormation" },
+  { label: "自动升级皮鞋玩具", value: "batchUpgradeShoeToy" },
+  { label: "主公升级至6000级", value: "batchUpgradeLordTo6000" },
   { label: "竞技大厅商店兑换", value: "batchApexShopExchange" },
   { label: "助威商店采购", value: "batchCheerShopPurchase" },
   { label: "日常任务", value: "startBatch" },

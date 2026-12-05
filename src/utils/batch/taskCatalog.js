@@ -112,6 +112,9 @@ export const TASK_GROUPS = [
     "name": "formation",
     "label": "阵容管理",
     "tasks": [
+      "batchAdjustDiaochanBossFormation",
+      "batchAdjustBeginnerFormation",
+      "batchEmptyFormation",
       "batchAdjustEarlyMainLevelFormation",
       "batchAdjustMainLevelFormation"
     ]

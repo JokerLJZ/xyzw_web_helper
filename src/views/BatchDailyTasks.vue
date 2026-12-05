@@ -2505,7 +2505,7 @@
             >
               <label class="setting-label">选择任务</label>
               <n-space size="small">
-                <n-button size="small" @click="selectAllTasks"> 全选 </n-button>
+                <n-button size="small" @click="selectAllTasks"> 全选常规任务 </n-button>
                 <n-button size="small" @click="deselectAllTasks">
                   全不选
                 </n-button>
@@ -2677,6 +2677,17 @@
             </div>
           </div>
         </div>
+        <n-alert v-if="scheduledChanges.length" type="warning" title="确认定时任务影响">
+          <p>已选 {{ taskForm.selectedTokens.length }} 个账号。计划触发后会按以下操作执行。</p>
+          <ul>
+            <li v-for="task in scheduledChanges" :key="task.value">
+              {{ task.label }}：{{ scheduledTaskEffects[task.value] }}
+            </li>
+          </ul>
+          <n-checkbox v-model:checked="scheduleEffectsConfirmed">
+            我已核对所选账号和任务影响
+          </n-checkbox>
+        </n-alert>
         <div class="modal-actions" style="margin-top: 20px; text-align: right">
           <n-button @click="showTaskModal = false" style="margin-right: 12px"
             >取消</n-button
@@ -3964,6 +3975,9 @@ import {
   formationOptions,
   bossTimesOptions,
   availableTasks,
+  scheduledTaskEffects,
+  requiresScheduleConfirmation,
+  getScheduledTaskRetryRounds,
   FISH_TARGET,
   ARENA_TARGET,
   taskColumns,
@@ -4995,6 +5009,11 @@ const showTaskModal = ref(false); // Control the visibility of the add/edit task
 const showTasksModal = ref(false); // Control the visibility of the tasks list modal
 const editingTask = ref(null); // Currently editing task
 
+const scheduleEffectsConfirmed = ref(false);
+const scheduledChanges = computed(() => availableTasks.filter(
+  task => requiresScheduleConfirmation(task.value) && taskForm.selectedTasks.includes(task.value),
+));
+
 const createScheduledTaskConfig = (config = {}) => ({
   batchSaltBattle: { ...DEFAULT_SALT_BATTLE_SETTINGS, ...batchSettings.saltBattle, ...config.batchSaltBattle },
   batchGoldenCheer: { legionId: config.batchGoldenCheer?.legionId ?? batchSettings.goldenCheerLegionId, expectedPhase: config.batchGoldenCheer?.expectedPhase ?? batchSettings.goldenCheerPhase },
@@ -5045,6 +5064,11 @@ const taskForm = reactive({
   legacyExcludedTokens: [], // Token IDs skipped by legacy tasks
   enabled: true, // Whether the task is enabled
 });
+
+watch(
+  [showTaskModal, () => taskForm.selectedTokens.slice(), () => taskForm.selectedTasks.slice()],
+  () => { scheduleEffectsConfirmed.value = false; },
+);
 
 const integratedDailyTaskNames = ["claimHangUpRewardsFiveTimes"];
 const legacyTaskNames = [
@@ -5552,6 +5576,11 @@ const saveTask = () => {
     return;
   }
 
+  if (scheduledChanges.value.length && !scheduleEffectsConfirmed.value) {
+    message.warning("请确认所选账号和定时任务影响");
+    return;
+  }
+
   if (taskForm.selectedTasks.includes("batchGoldenCheer") && (!Number(taskForm.taskConfig.batchGoldenCheer.legionId) || !taskForm.taskConfig.batchGoldenCheer.expectedPhase)) {
     message.warning("请刷新黄金天宫俱乐部列表并选择助威目标");
     return;
@@ -5660,7 +5689,9 @@ const deselectAllTokens = () => {
 
 // Select all tasks
 const selectAllTasks = () => {
-  taskForm.selectedTasks = availableTasks.map((task) => task.value);
+  const selected = new Set(taskForm.selectedTasks);
+  taskForm.selectedTasks = availableTasks.map(task => task.value)
+    .filter(name => !requiresScheduleConfirmation(name) || selected.has(name));
 };
 
 // Deselect all tasks
@@ -6724,7 +6755,8 @@ const executeScheduledTask = async (task) => {
       if (shouldStop.value) break;
       await runScheduledAccount(tokenId);
     }
-    for (let retryRound = 1; retryRound <= (task.manual || task.selectedTasks.some(name => ["batchApexShopExchange", "batchCheerShopPurchase", "batchCampfireLottery", "batchLegacyFullGift", "batchAutoFeudatory", "batchReleaseFeudatory"].includes(name)) ? 0 : 2) && !shouldStop.value; retryRound++) {
+    const retryRounds = getScheduledTaskRetryRounds(task);
+    for (let retryRound = 1; retryRound <= retryRounds && !shouldStop.value; retryRound++) {
     const retryIds = getBatchRetryTokenIds(availableTokens, tokenStatus.value, shouldStop.value);
     for (const tokenId of retryIds) {
       if (shouldStop.value) break;
@@ -8460,6 +8492,11 @@ const { batchXuanwuBlessing, batchExchangeXuanwuPetCookies } =
 // 只允许调用明确登记的任务，导入的任务名称不能执行任意代码。
 const getScheduledTaskFunction = (name) => {
   const registry = {
+    batchAdjustDiaochanBossFormation,
+    batchAdjustBeginnerFormation,
+    batchEmptyFormation,
+    batchUpgradeShoeToy,
+    batchUpgradeLordTo6000,
     batchCheerShopPurchase,
     batchApexShopExchange,
     batchClaimCollectionRewards,
