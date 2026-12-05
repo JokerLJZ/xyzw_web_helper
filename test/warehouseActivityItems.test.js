@@ -114,6 +114,7 @@ test("固定排除仅保留美梦枕头和全服祝福，其余历史排除项�
   const ref = value => ({ value });
   const restored = [5128, 5282, 5283, 5284, 5285, 5286, 5288, 6001];
   const ids = [5054, 5095, ...restored];
+  let now = Date.parse("2026-12-05T08:36:48+08:00");
   const items = Object.fromEntries(ids.map(id => [id, { quantity: 1 }]));
   // All are configured as usable packs to distinguish fixed exclusion from config checks.
   const config = { ItemConf: Object.fromEntries(ids.map(id => [id, { type: 5, params: [1, 40] }])), PackConf: { 40: {} } };
@@ -123,7 +124,7 @@ test("固定排除仅保留美梦枕头和全服祝福，其余历史排除项�
     selectedTokens: ref(["a"]), tokens: ref([{ id: "a", name: "账号" }]), tokenStatus: ref({}),
     isRunning: ref(false), shouldStop, currentRunningTokenId: ref(null), batchSettings: {}, helperSettings: {},
     delayConfig: { action: 0 }, connectionQueue: { active: 1 }, warehousePause: async () => {},
-    loadWarehouseItemConfig: async () => config,
+    warehouseNow: () => now, loadWarehouseItemConfig: async () => config,
     ensureConnection: async () => {}, releaseConnectionSlot() {}, addLog() {}, message: { success() {} },
     tokenStore: {
       sendGetRoleInfo: async () => {
@@ -135,16 +136,23 @@ test("固定排除仅保留美梦枕头和全服祝福，其余历史排除项�
     },
   });
   await tasks.batchUseWarehouseItems();
-  assert.deepEqual(calls, restored);
+  assert.deepEqual(calls, restored.filter(id => id !== 6001));
+  assert.equal(items[6001].quantity, 1);
+  now = Date.parse("2026-12-18T12:00:00+08:00");
+  shouldStop.value = false;
+  reads = 0;
+  calls.length = 0;
+  await tasks.batchUseWarehouseItems();
+  assert.deepEqual(calls, [6001]);
 });
 
 test("金锤真实配置无转换时间但有礼包89时恢复开包，当期保护和配置校验仍有效", () => {
-  const f = { itemId: 6001, now: 201000, config: {
+  const f = { itemId: 6001, now: Date.parse("2026-12-18T12:00:00+08:00"), config: {
     ItemConf: { 6001: { type: 2, params: [1, 89], changePackTime: 0 } },
     PackConf: { 89: {} }, ActFestivalConf: {},
   } };
   assert.equal(classifyWarehouseActivityItem(f).status, "ready");
-  f.config.ActFestivalConf[1] = { itemId: 6001, start: 100, end: 300 };
+  f.config.ActFestivalConf[1] = { itemId: 6001, start: f.now / 1000, end: f.now / 1000 + 60 };
   assert.match(classifyWarehouseActivityItem(f).reason, /当期/);
   f.config.ActFestivalConf = {};
   delete f.config.PackConf[89];

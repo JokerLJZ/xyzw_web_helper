@@ -175,13 +175,12 @@ export function createConnectionManager({ tokenStore, batchSettings, addLog }) {
  * 活动状态辅助函数
  * @returns {object} - 活动状态
  */
-export const getActivityStatus = () => {
-  const now = new Date();
+export const getActivityStatus = (now = new Date()) => {
   const day = now.getDay();
   const hour = now.getHours();
 
   // 计算当前活动周
-  const start = new Date("2025-12-12T12:00:00"); // 起始时间：黑市周开始
+  const start = new Date("2025-12-12T12:00:00+08:00"); // 起始时间：黑市周开始
   const weekDuration = 7 * 24 * 60 * 60 * 1000; // 一周毫秒数
   const cycleDuration = 3 * weekDuration; // 三周期毫秒数
 

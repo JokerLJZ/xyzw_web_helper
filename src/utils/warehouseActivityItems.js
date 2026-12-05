@@ -1,7 +1,11 @@
+import { getActivityStatus } from "./batch/connectionManager.js";
 import { mapGet, mapEntries } from "./rechargeActivity.js";
 
 /** Follow ItemData.isInPackTime and the warehouse's non-choice pack button. */
 export function classifyWarehouseActivityItem({ itemId, config, role = {}, now = Date.now() }) {
+  if (Number(itemId) === 6001 && getActivityStatus(new Date(now)).currentActivityWeek !== "宝箱周") {
+    return { status: "skipped", reason: "当前非宝箱周，保留金锤" };
+  }
   const item = mapGet(config?.ItemConf, itemId);
   if (!item) return { status: "skipped", reason: "缺少当前道具配置，无法确认使用方式" };
   const activities = mapEntries(config.ActFestivalConf).map(([, value]) => value)
