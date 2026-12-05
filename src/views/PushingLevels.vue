@@ -114,7 +114,7 @@
         <n-button
           size="small"
           type="primary"
-          :disabled="!selectedTokenIds.length || !hasAnyRunning"
+          :disabled="!selectedTokenIds.some(isRunning)"
           :loading="torchRunning"
           @click="useTorchForSelected"
         >
@@ -123,7 +123,7 @@
         <n-button
           type="primary"
           size="small"
-          :disabled="!selectedTokenIds.length || allSelectedRunning"
+          :disabled="!selectedTokenIds.length || allSelectedRunning || startQueue !== null"
           @click="startSelected"
         >
           开始推图
@@ -131,7 +131,7 @@
         <n-button
           type="error"
           size="small"
-          :disabled="!hasSelectedRunning"
+          :disabled="!hasAnyRunning && startQueue === null"
           @click="stopSelected"
         >
           全部停止
@@ -257,10 +257,23 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useMessage } from "naive-ui";
 import { useLocalStorage } from "@vueuse/core";
 import { useTokenStore } from "@/stores/tokenStore";
+import {
+  autoContinue,
+  logs,
+  maxRetries,
+  pushingSleep as sleep,
+  runningStates,
+  selectedGroupIds,
+  selectedTokenIds,
+  startQueue,
+  torchItemId,
+  torchQuantity,
+  torchRunning,
+} from "@/utils/pushingState";
 import { BOSS_NAMES } from "./boss_names.js";
 
 const MAX_LOGS = 2000;
@@ -271,20 +284,11 @@ const TORCH_REFRESH_INTERVAL = 30000;
 const message = useMessage();
 const tokenStore = useTokenStore();
 
-const selectedTokenIds = ref([]);
-const selectedGroupIds = ref([]);
 const searchKeyword = ref("");
-const autoContinue = ref(true);
-const maxRetries = ref(999999);
 const reconnectDelayMinutes = useLocalStorage("pushingLevelsReconnectDelayMinutes", 30);
 const autoScroll = ref(true);
 const onlyErrors = ref(false);
 const logsContainer = ref(null);
-const logs = ref([]);
-const runningStates = reactive({});
-const torchRunning = ref(false);
-const torchItemId = ref(1008);
-const torchQuantity = ref(150);
 const logFilterTokenId = ref(null);
 // 倒计时刷新（用于火把时间），每秒更新一次显示
 const tickNow = ref(Date.now());
@@ -332,10 +336,6 @@ const someVisibleSelected = computed(() => {
 const allSelectedRunning = computed(() => {
   return selectedTokenIds.value.length > 0
     && selectedTokenIds.value.every((tokenId) => isRunning(tokenId));
-});
-
-const hasSelectedRunning = computed(() => {
-  return selectedTokenIds.value.some((tokenId) => isRunning(tokenId));
 });
 
 const hasAnyRunning = computed(() => {
@@ -430,7 +430,7 @@ watch(
 );
 
 function getToken(tokenId) {
-  return tokens.value.find((token) => token.id === tokenId);
+  return tokenStore.gameTokens.find((token) => token.id === tokenId);
 }
 
 function getTokenName(tokenId) {
@@ -511,12 +511,6 @@ function groupChipStyle(group) {
 }
 
 function clearSelection() {
-  Object.keys(runningStates).forEach((tokenId) => {
-    stopOne(tokenId);
-  });
-  Object.keys(runningStates).forEach((tokenId) => {
-    delete runningStates[tokenId];
-  });
   selectedTokenIds.value = [];
   selectedGroupIds.value = [];
 }
@@ -692,10 +686,6 @@ function progressPercent(card) {
   return Math.max(0, Math.min(100, Math.round((1 - card.countdown / card.totalTime) * 100)));
 }
 
-function sleep(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
 async function waitForReconnectRestart(tokenId, tokenName) {
   const delayMinutes = Math.min(300, Math.max(1, Number(reconnectDelayMinutes.value) || 30));
   const state = runningStates[tokenId];
@@ -747,6 +737,7 @@ async function ensureConnected(
   if (isConnected(tokenId)) return true;
 
   for (let attempt = 0; attempt < retryCount; attempt++) {
+    if (runningStates[tokenId]?.running && runningStates[tokenId]?.stopFlag) return false;
     if (attempt > 0) {
       addLog(tokenId, tokenName, `重连尝试 ${attempt}/${retryCount}，等待 3 秒...`, "warning");
       await sleep(3000);
@@ -873,6 +864,7 @@ async function runOneBattle(tokenId, tokenName) {
 
   let battleTime = 0;
   for (let attempt = 0; attempt < 2; attempt++) {
+    if (state.stopFlag) return { stopped: true };
     try {
       const response = await tokenStore.sendMessageWithPromise(
         tokenId,
@@ -934,15 +926,15 @@ async function runOneBattle(tokenId, tokenName) {
   }
 
   const startedAt = Date.now();
-  let tick = 0;
+  let lastHeartbeat = startedAt;
   while (state.countdown > 0 && !state.stopFlag) {
     await sleep(1000);
-    tick += 1;
     state.countdown = Math.max(
       0,
       Math.ceil((battleTime * 1000 - (Date.now() - startedAt)) / 1000),
     );
-    if (tick % 25 === 0) {
+    if (!state.stopFlag && Date.now() - lastHeartbeat >= 25000) {
+      lastHeartbeat = Date.now();
       try {
         tokenStore.sendMessage(tokenId, "heart_beat");
       } catch {}
@@ -952,6 +944,7 @@ async function runOneBattle(tokenId, tokenName) {
   if (state.stopFlag) return { stopped: true };
 
   for (let attempt = 0; attempt < 2; attempt++) {
+    if (state.stopFlag) return { stopped: true };
     try {
       const response = await tokenStore.sendMessageWithPromise(tokenId, "fight_level", {}, 15000);
       const body = responseBody(response);
@@ -1027,7 +1020,7 @@ async function runOneBattle(tokenId, tokenName) {
 
 async function startOne(tokenId) {
   const tokenName = getTokenName(tokenId);
-  if (isRunning(tokenId)) {
+  if (runningStates[tokenId]?.running) {
     addLog(tokenId, tokenName, "该账号已在推图中", "warning");
     return;
   }
@@ -1035,9 +1028,11 @@ async function startOne(tokenId) {
   initState(tokenId, tokenName);
   addLog(tokenId, tokenName, "开始推图", "success");
 
-  if (!await ensureConnected(tokenId)) {
-    runningStates[tokenId].running = false;
-    runningStates[tokenId].lastError = "WebSocket 未连接";
+  const state = runningStates[tokenId];
+  if (!await ensureConnected(tokenId) || state.stopFlag) {
+    if (state.stopFlag) tokenStore.closeWebSocketConnection(tokenId);
+    state.running = false;
+    if (!state.stopFlag) state.lastError = "WebSocket 未连接";
     return;
   }
 
@@ -1051,16 +1046,7 @@ async function startOne(tokenId) {
       applyLevel(runningStates[tokenId], level);
       addLog(tokenId, tokenName, `当前关卡：${level}`, "info");
 
-      try {
-        const levelInfo = await tokenStore.sendMessageWithPromise(tokenId, "fight_level", {}, 10000);
-        const bossName = levelInfo?.bossName || levelInfo?.body?.bossName || levelInfo?.role?.bossName || "";
-        applyLevel(runningStates[tokenId], level, bossName);
-        if (runningStates[tokenId].bossName) {
-          addLog(tokenId, tokenName, `BOSS：${runningStates[tokenId].bossName}`, "info");
-        }
-      } catch (levelError) {
-        addLog(tokenId, tokenName, `获取BOSS信息失败：${sanitizeError(levelError)}`, "info");
-      }
+
     }
     // 启动时查询火把状态
     await fetchTorchInfo(tokenId, tokenName, { silent: true });
@@ -1117,11 +1103,19 @@ async function startOne(tokenId) {
 }
 
 async function startSelected() {
-  for (const tokenId of selectedTokenIds.value) {
-    if (!isRunning(tokenId)) {
-      startOne(tokenId);
-      await sleep(2000);
+  if (startQueue.value !== null) return;
+  const queue = Symbol();
+  startQueue.value = queue;
+  try {
+    for (const tokenId of [...selectedTokenIds.value]) {
+      if (startQueue.value !== queue) break;
+      if (!runningStates[tokenId]?.running) {
+        void startOne(tokenId);
+        await sleep(2000);
+      }
     }
+  } finally {
+    if (startQueue.value === queue) startQueue.value = null;
   }
 }
 
@@ -1138,13 +1132,15 @@ function stopOne(tokenId) {
 }
 
 function stopSelected() {
-  selectedTokenIds.value.forEach((tokenId) => {
+  startQueue.value = null;
+  Object.keys(runningStates).forEach((tokenId) => {
     if (isRunning(tokenId)) stopOne(tokenId);
   });
 }
 
 async function useTorchForSelected() {
-  if (!selectedTokenIds.value.length) return;
+  const activeIds = selectedTokenIds.value.filter(isRunning);
+  if (!activeIds.length || torchRunning.value) return;
 
   const option = torchOptions.find((item) => item.value === torchItemId.value);
   const itemName = option?.label || `#${torchItemId.value}`;
@@ -1154,7 +1150,8 @@ async function useTorchForSelected() {
   let successCount = 0;
   let failCount = 0;
 
-  for (const tokenId of selectedTokenIds.value) {
+  for (const tokenId of activeIds) {
+    if (!isRunning(tokenId)) continue;
     const tokenName = getTokenName(tokenId);
     addLog(tokenId, tokenName, `开始使用 ${itemName} x${quantity}`, "info");
     try {
@@ -1163,6 +1160,7 @@ async function useTorchForSelected() {
         failCount += 1;
         continue;
       }
+      if (!isRunning(tokenId)) continue;
 
       // 1. 使用火把
       await tokenStore.sendMessageWithPromise(
@@ -1191,10 +1189,6 @@ async function useTorchForSelected() {
     } catch (error) {
       addLog(tokenId, tokenName, `使用 ${itemName} 失败：${sanitizeError(error)}`, "error");
       failCount += 1;
-    } finally {
-      try {
-        tokenStore.closeWebSocketConnection(tokenId);
-      } catch {}
     }
   }
 
@@ -1213,14 +1207,7 @@ onBeforeUnmount(() => {
     clearInterval(tickTimer);
     tickTimer = null;
   }
-  Object.values(runningStates).forEach((state) => {
-    if (state?.running) {
-      state.stopFlag = true;
-      try {
-        tokenStore.closeWebSocketConnection(state.tokenId);
-      } catch {}
-    }
-  });
+  // Only the display timer belongs to the route. Active runs own their connections.
 });
 </script>
 
