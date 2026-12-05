@@ -307,6 +307,12 @@ const isMonday = () => {
   return new Date().getDay() === 1;
 };
 
+const ARENA_BATTLE_PASS_TYPE = 2;
+const NEW_ARENA_BATTLE_PASS_REWARD_TIME = 1776031200000;
+const RECYCLE_WAR_ORDER_CLAIM = "activity_recyclewarorderrewardclaim";
+const isEmptyWarOrderClaim = (command, error) =>
+  command === RECYCLE_WAR_ORDER_CLAIM && getServerErrorCode(error) === 3500020;
+
 const DIAMOND_BOX_ITEM_ID = 2005;
 const AUTO_DAILY_DIAMOND_BOX_COUNT = 10;
 
@@ -413,7 +419,7 @@ export class DailyTaskRunner {
       if (!this.restoringFormation) this.throwIfInterrupted(tokenId);
       return response;
     } catch (error) {
-      if (!error.interrupted && command && this.rewardPhase)
+      if (!error.interrupted && command && this.rewardPhase && !isEmptyWarOrderClaim(command, error))
         this.log(`请求失败 [${command}]：${error.message}`, "error");
       throw error;
     } finally {
@@ -474,9 +480,8 @@ export class DailyTaskRunner {
           return { status: "skipped", reason };
         }
       }
-      if (cmd === "activity_recyclewarorderrewardclaim" && getServerErrorCode(error) === 3500020) {
-        this.log(`${description || "领取通行证奖励"}：当前没有可领取的奖励，正常跳过`);
-        return { status: "skipped", reason: "通行证当前没有可领取的奖励" };
+      if (isEmptyWarOrderClaim(cmd, error)) {
+        return { status: "skipped", reason: "当前没有可领取的奖励" };
       }
       if (cmd === "store_refresh" && getServerErrorCode(error) === 1300030) {
         this.logDetail("黑市刷新次数已用完，继续核对当前商品");
@@ -1000,6 +1005,59 @@ export class DailyTaskRunner {
     );
 
     return result?.activity || result?.body?.activity || result;
+  }
+
+  async claimArenaBattlePassRewards(tokenId) {
+    const { battlePassBases, battlePassRewards } = this.taskConfig;
+    const unknown = reason => {
+      const message = `无法确认竞技场战令领奖状态（${reason}）`;
+      this.log(message, "warning");
+      return { status: "pending", reason: message };
+    };
+    const bases = Object.values(battlePassBases ?? {}).filter(base => base.battlePassType === ARENA_BATTLE_PASS_TYPE);
+    if (!bases.length || bases.some(base => !Number.isInteger(base.id) ||
+        !Number.isFinite(base.start) || !Number.isInteger(base.itemId))) {
+      return unknown("缺少有效的战令基础配置");
+    }
+
+    const activity = await this.getActivityInfo(tokenId, "查询竞技场战令");
+    const now = this.tokenStore.getWebSocketClient?.(tokenId)?.getServerTime?.() ?? this.now();
+    const base = bases.find(entry => now > entry.start * 1000);
+    if (!base) return { status: "skipped", reason: "竞技场战令未开放" };
+
+    const state = activity?.warOrderActivityInfo?.[base.id];
+    // Full activity_get snapshots can omit default map and boolean fields.
+    const { rewardClaimed: claimed = {}, purchased = false } = state ?? {};
+    if (!state || typeof state !== "object" || Array.isArray(state) ||
+        !claimed || typeof claimed !== "object" || Array.isArray(claimed) ||
+        typeof purchased !== "boolean") {
+      return unknown("服务器未返回完整的战令状态");
+    }
+
+    const tiers = Object.values(battlePassRewards ?? {}).filter(tier => tier.actId === base.id);
+    const freeRewardKey = base.id === 1 && now > NEW_ARENA_BATTLE_PASS_REWARD_TIME
+      ? "newFreeReward" : "freeReward";
+    if (!tiers.length || tiers.some(tier => !Number.isInteger(tier.id) ||
+        !Number.isFinite(tier.exp) || !Array.isArray(tier[freeRewardKey]))) {
+      return unknown("缺少有效的战令档位配置");
+    }
+
+    if (this.roleStateDirty) await this.refreshServerRole(tokenId);
+    if (!this.roleData?.items || typeof this.roleData.items !== "object" || Array.isArray(this.roleData.items)) {
+      return unknown("服务器未返回角色背包");
+    }
+    const progress = getRoleItemQuantity(this.roleData, base.itemId);
+    if (tiers.some(tier => claimed[tier.id] !== undefined && ![0, 1, 2].includes(claimed[tier.id]))) {
+      return unknown("服务器返回未知的档位领取状态");
+    }
+    const canClaim = tiers.some(tier => {
+      const status = claimed[tier.id] ?? 0;
+      return progress >= tier.exp &&
+        ((status === 0 && tier[freeRewardKey].length > 0) || (status <= 1 && purchased));
+    });
+    if (!canClaim) return { status: "skipped", reason: "当前没有可领取的奖励" };
+
+    return this.executeGameCommand(tokenId, RECYCLE_WAR_ORDER_CLAIM, { actId: base.id }, "领取通行证奖励");
   }
 
   async runMonthlyFishTopUp(tokenId) {
@@ -2257,13 +2315,7 @@ export class DailyTaskRunner {
     }
     taskList.push({
       name: "领取通行证奖励",
-      execute: () =>
-        this.executeGameCommand(
-          tokenId,
-          "activity_recyclewarorderrewardclaim",
-          { actId: 1 },
-          "领取通行证奖励",
-        ),
+      execute: () => this.claimArenaBattlePassRewards(tokenId),
     });
 
     const summary = { completed: 0, skipped: 0, failed: 0, deferred: 0 };

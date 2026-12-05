@@ -19,6 +19,8 @@ const definitions = [
   completeValue,
 }));
 const config = {
+  battlePassBases: { 1: { id: 1, battlePassType: 2, itemId: 4203, start: 1667167200 } },
+  battlePassRewards: { 1: { id: 1, actId: 1, exp: 40, freeReward: [{}], newFreeReward: [{}] } },
   legionStore: { 5: { coin: 4, itemID: 1019, price: 100 }, 6: { coin: 4, itemID: 1019, price: 40 } },
   tasks: definitions,
   constants: { arenaStarTime: 21600, arenaOverTime: 79200, DailyFreeFishing: 3 },
@@ -94,6 +96,9 @@ function fixture(progress = {}) {
     },
     async sendMessageWithPromise(id, cmd, params) {
       calls.push({ cmd, params });
+      if (cmd === "activity_get") return { activity: { warOrderActivityInfo: {
+        1: { purchased: false, rewardClaimed: {} },
+      } } };
       if (cmd === "discount_getdiscountinfo") return { discountList: [{ discountId: 1, discountState: 2 }] };
       if (cmd === "collection_goodslist") return { freeRewardTime: Math.floor(Date.now() / 1000) };
       if (cmd === "boss_getstate") return { hurt: 0 };
@@ -140,6 +145,57 @@ function fixture(progress = {}) {
       readFailure = true;
     },
   };
+}
+
+for (const scenario of [
+  { name: "未达标", progress: 39, purchased: false, claimed: 0, expected: "skipped" },
+  { name: "免费档已领", progress: 40, purchased: false, claimed: 1, expected: "skipped" },
+  { name: "省略默认字段时免费档可领", progress: 40, state: {}, expected: "claim" },
+  { name: "免费档可领", progress: 40, purchased: false, expected: "claim" },
+  { name: "付费档可领", progress: 40, purchased: true, claimed: 1, expected: "claim" },
+  { name: "付费档已领", progress: 40, purchased: true, claimed: 2, expected: "skipped" },
+  { name: "缺少战令状态", progress: 40, expected: "pending" },
+  { name: "并发领取后服务器返回3500020", progress: 40, purchased: false, code: 3500020, expected: "race" },
+  { name: "其他服务器错误", progress: 40, purchased: false, code: 200020, expected: "failed" },
+]) {
+  test(`竞技场战令领奖预检：${scenario.name}`, async () => {
+    const f = fixture();
+    const claim = "activity_recyclewarorderrewardclaim";
+    const calls = [];
+    const logs = [];
+    f.role.items[4203] = { quantity: scenario.progress };
+    f.store.sendMessageWithPromise = async (_id, cmd, params) => {
+      calls.push({ cmd, params });
+      if (cmd === "activity_get") {
+        const state = scenario.state ?? (scenario.purchased === undefined ? undefined : {
+          purchased: scenario.purchased,
+          rewardClaimed: scenario.claimed === undefined ? {} : { 1: scenario.claimed },
+        });
+        return { activity: { warOrderActivityInfo: state === undefined ? {} : { 1: state } } };
+      }
+      if (scenario.code) throw Object.assign(new Error(`服务器错误: ${scenario.code}`), { code: scenario.code });
+      return { reward: [{}] };
+    };
+    const runner = f.runner({ now: () => Date.UTC(2026, 11, 5) });
+    runner.log = (message, type) => logs.push({ message, type });
+    runner.taskConfig = config;
+    runner.roleData = f.role;
+    runner.rewardPhase = true;
+    const result = runner.claimArenaBattlePassRewards("account-a");
+    if (scenario.expected === "failed") {
+      await assert.rejects(result, /200020/);
+      assert.ok(logs.some(log => log.type === "error"));
+    } else {
+      const outcome = await result;
+      if (scenario.expected === "claim") assert.equal(outcome.reward.length, 1);
+      else assert.equal(outcome.status, scenario.expected === "race" ? "skipped" : scenario.expected);
+      assert.ok(logs.every(log => log.type !== "error"));
+    }
+    assert.deepEqual(calls, [
+      { cmd: "activity_get", params: {} },
+      ...(["claim", "race", "failed"].includes(scenario.expected) ? [{ cmd: claim, params: { actId: 1 } }] : []),
+    ]);
+  });
 }
 
 test("completed-but-unclaimed tasks only claim their configured task IDs", async () => {
@@ -749,7 +805,7 @@ test("逐鹿盐山日常缺省关闭，只有显式启用才加入日常步骤",
 });
 
 test("竞技场日常只缺1次时仍固定打3场，完成后重跑不再触发", async t => {
-  t.mock.timers.enable({ apis: ["Date"], now: new Date(2026,9,12,10).getTime() });
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-10-13T10:00:00+08:00").getTime() });
   const f=fixture({13:0}),original=f.store.sendMessageWithPromise;
   f.store.sendMessageWithPromise=async(id,cmd,params)=>{
     if(cmd==="arena_getareatarget")return {roleList:[{roleId:123}]};
@@ -1144,9 +1200,14 @@ test("任务同步一次，正常领奖集中查询，不因档位数量逐档�
   assert.equal(f.calls.filter(call => call.cmd === "task_checkdailytask").length, 1);
   assert.ok(f.calls.findIndex(call => call.cmd === "task_checkdailytask") < f.calls.findIndex(call => call.cmd === "role_getroleinfo"));
   const roleQueries = f.calls.filter(call => call.cmd === "role_getroleinfo");
-  assert.ok(roleQueries.length <= 4);
+  // The battle pass may need one fresh inventory snapshot after point claims.
+  assert.ok(roleQueries.length <= 5);
+  const activityQuery = f.calls.findIndex(call => call.cmd === "activity_get");
+  assert.ok(activityQuery >= 0);
+  assert.ok(f.calls.slice(activityQuery + 1).filter(call => call.cmd === "role_getroleinfo").length <= 2);
+  assert.ok(!f.calls.some(call => call.cmd === "activity_recyclewarorderrewardclaim"));
   const claims = f.calls.filter(call => call.cmd.startsWith("task_claim"));
-  assert.ok(claims.length > roleQueries.length);
+  assert.ok(claims.length > f.calls.slice(0, activityQuery).filter(call => call.cmd === "role_getroleinfo").length);
   assert.equal(f.calls.filter(call => call.cmd === "discount_getdiscountinfo").length, 1);
 });
 
