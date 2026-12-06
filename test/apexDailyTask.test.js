@@ -39,7 +39,11 @@ function fixture({ time = MONDAY, inventory = 3, voteList, groups, guessMap = {}
       info.taskProgress[4] += params.voteCnt;
     } else if (cmd === "apex_taskclaim") info.taskClaimedMap[params.confId] = true;
     else if (cmd === "apex_getguesslist") return { apexGuessList: groups || [[{teamId:"low",cheerCnt:1},{teamId:"high",cheerCnt:12}], [{teamId:"tie-first",cheerCnt:2},{teamId:"tie-second",cheerCnt:2}]], last: true };
-    else if (cmd === "apex_guessclaim") { (info.guessClaimMap[params.scheduleId] ||= {})[params.teamId] = true; }
+    else if (cmd === "apex_guessclaim") { assert.equal(params.teamId, "");
+      for (const team of (groups || [[{teamId:"winner",isWin:true}]]).flat()) {
+        if (team.isWin && !team.isOut && info.guessClaimMap[params.scheduleId]?.[team.teamId] === false)
+          info.guessClaimMap[params.scheduleId][team.teamId] = true;
+      } }
     else if (cmd === "apex_guess") { (info.guessMap[2] ||= []).push(params.teamId); }
     else throw new Error(`意外指令${cmd}`);
     if (reject === "after") throw new Error("请求超时");
@@ -203,7 +207,7 @@ test("历史竞猜赢家领奖，已领、输家和未出结果不领取；当�
   const f=fixture({inventory:0,groups:[[{teamId:"winner",cheerCnt:8,isWin:true,isOut:false},{teamId:"loser",cheerCnt:2,isWin:false,isOut:true}]]});
   f.info.guessMap={3:["winner","loser"]};f.info.guessClaimMap={3:{winner:false,loser:false}};
   f.storage.setItem("apex-daily:v1:a",JSON.stringify({checkedDay:getApexChinaDate(MONDAY).day}));
-  await f.run();assert.deepEqual(commands(f,"apex_guessclaim").map(x=>x.params),[{scheduleId:3,teamId:"winner"}]);
+  await f.run();assert.deepEqual(commands(f,"apex_guessclaim").map(x=>x.params),[{scheduleId:3,teamId:""}]);
   await f.run();assert.equal(commands(f,"apex_guessclaim").length,1);
 });
 test("批量竞猜共用多数选择、已有选择不反押，领奖超时已生效不重发", async () => {
@@ -303,7 +307,7 @@ test("日志中的已关闭赛程74不会挡住当前竞猜奖励，兼容旧待
   f.info.guessClaimMap = {74:{A10000037:false}, 2:{current:false}};
   f.storage.setItem("apex-daily:v1:a", JSON.stringify({pending:{command:"apex_guessclaim",params:{scheduleId:74,teamId:"A10000037"},season:1}}));
   await f.run();
-  assert.deepEqual(commands(f,"apex_guessclaim").map(item=>item.params), [{scheduleId:2,teamId:"current"}]);
+  assert.deepEqual(commands(f,"apex_guessclaim").map(item=>item.params), [{scheduleId:2,teamId:""}]);
   assert.deepEqual(commands(f,"apex_getguesslist").map(item=>item.params.scheduleId), [2]);
   assert.deepEqual(JSON.parse(f.storage.getItem("apex-daily:v1:a")).pendingClaims, []);
 });
@@ -314,7 +318,7 @@ test("赢家省略默认isOut=false仍领奖，明确淘汰、未获胜和缺少
   f.info.guessMap = {2:["winner","out","unknown","missing"]};
   f.info.guessClaimMap = {2:{winner:false,out:false,unknown:false}};
   await f.run();
-  assert.deepEqual(commands(f,"apex_guessclaim").map(item=>item.params.teamId), ["winner"]);
+  assert.deepEqual(commands(f,"apex_guessclaim").map(item=>item.params.teamId), [""]);
 });
 
 test("一笔200020未领取不阻挡其余奖励，合并核对一次并保留失败记录", async () => {
@@ -327,18 +331,18 @@ test("一笔200020未领取不阻挡其余奖励，合并核对一次并保留�
   f.options.send = async (cmd, params) => {
     if (cmd === "apex_guessclaim") {
       writes.push(params.teamId);
-      if (params.teamId === "bad" && reject) throw Object.assign(new Error("服务器错误: 200020"),{code:200020});
+      if (reject) { f.info.guessClaimMap[2].good = true; throw Object.assign(new Error("服务器错误: 200020"),{code:200020}); }
     }
     return send(cmd, params);
   };
   await assert.rejects(f.run(), error => error.claimedRewards === 1 && error.apexClaimFailures.length === 1);
-  assert.deepEqual(writes, ["bad","good"]);
+  assert.deepEqual(writes, [""]);
   assert.equal(f.info.guessClaimMap[2].good, true);
   assert.equal(commands(f,"apex_getroleinfo").length, 2);
   assert.deepEqual(JSON.parse(f.storage.getItem("apex-daily:v1:a")).pendingClaims, [{scheduleId:2,teamId:"bad"}]);
   reject = false;
   await f.run();
-  assert.deepEqual(writes, ["bad","good","bad"]);
+  assert.deepEqual(writes, ["",""]);
   assert.deepEqual(JSON.parse(f.storage.getItem("apex-daily:v1:a")).pendingClaims, []);
 });
 
@@ -358,7 +362,7 @@ test("多笔正响应无标记或响应丢失，全部集中一次角色查询�
   const result = await f.run();
   assert.equal(result.rewards, 2);
   assert.equal(commands(f,"apex_getroleinfo").length, 2);
-  assert.equal(commands(f,"apex_guessclaim").length, 2);
+  assert.equal(commands(f,"apex_guessclaim").length, 1);
 });
 
 test("原生Map数字赛程键的正响应标记可直接确认，不逐笔重复查询", async () => {
@@ -428,7 +432,7 @@ test("某赛程列表异常仍继续其他赛程领奖，停止信号则立即�
     return original(cmd,params);
   };
   await assert.rejects(g.run(),error=>error.interrupted===true);
-  assert.deepEqual(JSON.parse(g.storage.getItem("apex-daily:v1:a")).pendingClaims,[{scheduleId:2,teamId:"a"}]);
+  assert.deepEqual(JSON.parse(g.storage.getItem("apex-daily:v1:a")).pendingClaims,[{scheduleId:2,teamId:"a"},{scheduleId:2,teamId:"b"}]);
 });
 
 test("主线未通关6000关按当前模块配置跳过，不查询APEX", async () => {

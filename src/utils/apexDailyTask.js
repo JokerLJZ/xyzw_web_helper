@@ -76,7 +76,7 @@ const operationLabel = (command, params) => ({
   apex_getguesslist: `查询赛程${params.scheduleId}对阵列表`,
   apex_getvotelist: `查询第${params.round}期助威列表`,
   apex_guess: `预测队伍${params.teamId}`,
-  apex_guessclaim: `领取赛程${params.scheduleId}队伍${params.teamId}竞猜奖励`,
+  apex_guessclaim: `领取赛程${params.scheduleId}全部竞猜奖励`,
   apex_vote: `助威队伍${params.teamId}`,
   apex_taskclaim: `领取大厅任务${params.confId}奖励`,
   system_getdatabundlever: "读取当前游戏配置版本",
@@ -281,7 +281,7 @@ async function runAccount({ guessOnly = false, initialRole, accountId, send, con
   // 每个开放赛程先完整分页，再逐组选择支持人数较多的一方；已预测的对阵保持原选择。
   let guesses = 0;
   const guessLists = new Map();
-  for (const round of checkedToday ? [] : rules.getCurrentRounds(season, now())) {
+  for (const round of rules.getCurrentRounds(season, now())) {
     for (const tab of rules.getGuessTabs(round, season, now())) {
       guard();
       if (!rules.canGuessNow(tab.state)) continue;
@@ -349,33 +349,36 @@ async function runAccount({ guessOnly = false, initialRole, accountId, send, con
       claimErrors.push(`赛程${scheduleId}：${error.message}`);
       continue;
     }
+    const attempts = [];
     for (const group of groups) {
-      guard();
       if (!Array.isArray(group)) throw new Error("竞猜奖励对阵格式异常");
       for (const team of group) {
-        // ApexTeamCheerInfo 默认isOut=false；原始BON可以省略默认字段。
-        if (!pendingIds.includes(String(team?.teamId)) || team.isWin !== true || (team.isOut !== undefined && team.isOut !== false) || field(field(info.guessClaimMap, scheduleKey), team.teamId) !== false) continue;
-        guard();
-        if (!inClaimWindow(scheduleId)) { closedRewards++; continue; }
+        if (!pendingIds.includes(String(team?.teamId)) || team.isWin !== true || team.isOut === true) continue;
         const params = { scheduleId, teamId: team.teamId };
-        if (claimAttempts.some(item => item.params.scheduleId === scheduleId && item.params.teamId === team.teamId)) continue;
-        if (!record.pendingClaims.some(item => item.scheduleId === scheduleId && item.teamId === team.teamId)) record.pendingClaims.push(params);
-        save();
-        const attempt = { params };
-        claimAttempts.push(attempt);
-        try {
-          const response = data(await send("apex_guessclaim", params));
-          if (response?.apexRoleInfo && isClaimed(response.apexRoleInfo, params)) {
-            confirmClaim(params);
-            attempt.confirmed = true;
-          }
-        } catch (error) {
-          if (error.interrupted) throw error;
-          attempt.error = error;
-          log(`赛程${scheduleId}竞猜领奖异常，继续检查其他奖励，结束后统一核对`);
-          if (/200020|200400/.test(`${error.code} ${error.message}`)) await pause(6000);
+        attempts.push({ params });
+      }
+    }
+    if (!attempts.length) continue;
+    guard();
+    if (!inClaimWindow(scheduleId)) { closedRewards += attempts.length; continue; }
+    for (const { params } of attempts) {
+      if (!record.pendingClaims.some(item => item.scheduleId === scheduleId && item.teamId === params.teamId)) record.pendingClaims.push(params);
+    }
+    save();
+    claimAttempts.push(...attempts);
+    try {
+      const response = data(await send("apex_guessclaim", { scheduleId, teamId: "" }));
+      for (const attempt of attempts) {
+        if (response?.apexRoleInfo && isClaimed(response.apexRoleInfo, attempt.params)) {
+          confirmClaim(attempt.params);
+          attempt.confirmed = true;
         }
       }
+    } catch (error) {
+      if (error.interrupted) throw error;
+      for (const attempt of attempts) attempt.error = error;
+      if (/200020|200400/.test(`${error.code} ${error.message}`)) await pause(6000);
+      log(`赛程${scheduleId}一键领取结果待核实`);
     }
   }
   // 正响应携带明确领取标记则直接确认；其余所有写入只合并补查一次。
@@ -397,5 +400,5 @@ async function runAccount({ guessOnly = false, initialRole, accountId, send, con
     code: unconfirmed.find(attempt => attempt.error?.code !== undefined)?.error.code,
   });
   guard(); if (!guessOnly) record.checkedDay = today.day; save();
-  return { status: "completed", reason: `逐鹿盐山检查完成，新增${guesses}次预测，领取${rewards}份竞猜奖励${checkedToday ? "（今天已检查，跳过重复预测）" : ""}`, guesses, rewards };
+  return { status: "completed", reason: `逐鹿盐山检查完成，新增${guesses}次预测，领取${rewards}份竞猜奖励${checkedToday ? "（已复查当天开放场次）" : ""}`, guesses, rewards };
 }
