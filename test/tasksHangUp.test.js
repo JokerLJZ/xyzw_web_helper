@@ -61,6 +61,7 @@ const createHangUpScenario = ({ knowledgeCoins = 0, pendingOrders = 0 } = {}) =>
   };
 
   return {
+    tokenStore,
     tasks: createTasksHangUp(deps),
     commands,
     logs,
@@ -101,4 +102,17 @@ test("独立小号任务执行挂机升级并领取整数关卡奖励", async ()
     ),
     true,
   );
+});
+
+test("月赛按热度选队，并在复查时扣除已有投入", async () => {
+  const f=createHangUpScenario();
+  let spent=3;
+  const writes=[];
+  f.tokenStore.sendMessageWithPromise=async (_,cmd,params)=>{
+    if(cmd==="warguess_getrank") return {list:[{id:1,totalNum:20,guessNum:spent},{id:2,totalNum:55},{id:3,totalNum:55}]};
+    if(cmd==="warguess_startguess"){writes.push(params);spent+=params.guessCoin;return {guessLegion:{guessNum:spent}}}
+    return {};
+  };
+  for(let i=0;i<2;i++) await f.tasks.batchWarGuessCheer("highestHeat",10,Date.now()+60000);
+  assert.deepEqual(writes,[{legionId:2,guessCoin:7}]);
 });

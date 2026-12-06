@@ -327,3 +327,13 @@ test("营地club缺失或期次畸形仍不得发起报名",async()=>{
     assert.deepEqual(calls,['club_getinfo']);
   }
 });
+
+test("黄金天宫按胜场选队，并列保持官方列表顺序",async()=>{
+  const f = fixture("golden");
+  const send = (cmd,params) => cmd === "saltroad_getseasonoutrank"
+    ? {legionList:[{id:10,sOWinCnt:1},{id:11,sOWinCnt:4},{id:12,sOWinCnt:4}]}
+    : f.send(cmd,params);
+  const result = await runGoldenCheer({send,config,now,expectedPhase:"261003",legionId:"highestWins"});
+  assert.equal(result.status,"completed");
+  assert.equal(f.calls.find(c=>c.cmd==="saltroad_outcheer").params.legionId,11);
+});

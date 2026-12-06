@@ -177,6 +177,8 @@ export async function runGoldenCheer({
   if (!role?.statistics) throw new Error("无法确认当前账号助威状态");
   if (Number(role.statistics[`sr:out:cheer:${window.phase}`]) > 0) return skipped("本期已助威，不重复或更改目标");
   const list = getGoldenCheerLegions(await send("saltroad_getseasonoutrank", {}));
+  const highestWins = legionId === "highestWins";
+  if (highestWins && list.length) legionId = list[0].id;
   if (!list.some(row => String(row.id) === String(legionId))) return skipped("所选俱乐部不在本期助威列表中");
   if (+now() >= window.end) return skipped("黄金天宫助威时间已结束");
   await send("saltroad_outcheer", {
@@ -186,7 +188,7 @@ export async function runGoldenCheer({
   if (Number(fresh?.statistics?.[`sr:out:cheer:${window.phase}`]) !== Number(legionId)) throw new Error("助威结果未确认，请查看游戏状态");
   return {
     status: "completed",
-    reason: "黄金天宫助威成功"
+    reason: highestWins ? `黄金天宫助威成功：${list[0].name || legionId}，胜场 ${list[0].sOWinCnt || 0}` : "黄金天宫助威成功"
   };
 }
 export function createTasksSignupCheer(deps, {

@@ -3533,6 +3533,7 @@
       <p>每个选中账号本期助威一次；已助威账号自动跳过。请先刷新本期俱乐部列表。</p>
       <n-space vertical>
         <n-button @click="refreshGoldenCheerOptions(false)" :loading="goldenCheerLoading" :disabled="isRunning">刷新本期俱乐部</n-button>
+        <n-button :disabled="isRunning || !batchSettings.goldenCheerPhase" @click="showGoldenCheerModal=false; batchGoldenCheer({legionId:'highestWins'})">按胜场助威</n-button>
         <n-select v-model:value="batchSettings.goldenCheerLegionId" :options="goldenCheerOptions" filterable placeholder="选择要助威的俱乐部" />
         <n-button type="primary" @click="handleGoldenCheer" :disabled="isRunning || !batchSettings.goldenCheerLegionId || !batchSettings.goldenCheerPhase">开始批量助威</n-button>
       </n-space>
@@ -3571,6 +3572,7 @@
             >
               助威
             </n-button>
+            <n-button :disabled="isRunning" @click="selectedWarGuessLegionId='highestHeat'; handleWarGuessCheer()">按热度助威</n-button>
             <n-button @click="fetchWarGuessRank" :loading="warGuessLoading">
               刷新数据
             </n-button>
