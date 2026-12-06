@@ -494,19 +494,6 @@
                 >
                   月赛助威
                 </n-button>
-                <n-popselect
-                  :value="footballPick"
-                  :options="footballPickOptions"
-                  trigger="click"
-                  @update:value="onFootballPickChange"
-                >
-                  <n-button
-                    size="small"
-                    :disabled="isRunning || selectedTokens.length === 0"
-                  >
-                    一键竞猜({{ footballPickLabel }})
-                  </n-button>
-                </n-popselect>
                 <n-button
                   size="small"
                   :disabled="isRunning || selectedTokens.length === 0"
@@ -3918,6 +3905,7 @@
 </template>
 
 <script setup>
+import { getWarGuessAvailability } from "@/utils/warGuessSchedule.js";
 import { getClubOptions, getClubTokenIds } from "@/utils/tokenClubInfo.js";
 import { APEX_SHOP_OPTIONS } from '@/utils/apexShop.js';
 import { ALT_REFINE_ATTRIBUTES, ALT_REFINE_COLORS } from "@/utils/altRefinePolicy.js";
@@ -4025,7 +4013,6 @@ import {
   createTasksCamp,
   createTasksMainLevel,
   createTasksFeudatory,
-  createTasksFootball,
   createTasksApex,
   createTasksMatchRoom,
   createTasksXuanwuBlessing,
@@ -4289,65 +4276,15 @@ const isWeirdTowerActivityOpen = computed(() => {
   return true;
 });
 
-// 获取本月第四个周日的日期
-const getFourthSundayOfMonth = () => {
-  const now = new Date();
-  const year = now.getFullYear();
-  const month = now.getMonth();
-
-  // 当月第一天
-  const firstDay = new Date(year, month, 1);
-  const dayOfWeek = firstDay.getDay(); // 0-6
-
-  // 计算第一个周日的日期 (1号是周日则为1，否则为 1 + 7 - dayOfWeek)
-  let firstSundayDate = 1 + ((7 - dayOfWeek) % 7);
-
-  // 仅针对2026年3月进行特殊处理
-  if (year === 2026 && month === 2 && dayOfWeek === 0) {
-    firstSundayDate = 8;
-  }
-
-  // 第四个周日 = 第一个周日 + 21天
-  return new Date(year, month, firstSundayDate + 21);
-};
-
-const isWarGuessActivityOpen = computed(() => {
-  const now = new Date();
-
-  // 手动修正：2026年3月1日开放
-  if (
-    now.getFullYear() === 2026 &&
-    now.getMonth() === 2 &&
-    now.getDate() === 1
-  ) {
-    const hour = now.getHours();
-    const minute = now.getMinutes();
-    if (hour < 19 || (hour === 19 && minute <= 55)) return true;
-  }
-
-  const fourthSunday = getFourthSundayOfMonth();
-
-  // 每月第四个、第五个周日开放
-  const isFourthSunday = now.getDate() === fourthSunday.getDate();
-  const isFifthSunday = now.getDay() === 0 && now.getDate() >= 29;
-  if (!isFourthSunday && !isFifthSunday) return false;
-
-  // 检查时间 00:00 - 19:55
-  const hour = now.getHours();
-  const minute = now.getMinutes();
-  if (hour > 19 || (hour === 19 && minute > 55)) return false;
-
-  return true;
+const warGuessClock = ref(Date.now());
+let warGuessTimer;
+onMounted(() => {
+  warGuessTimer = setInterval(() => { warGuessClock.value = Date.now(); }, 1000);
 });
-
-const warGuessActivityTip = computed(() => {
-  if (isWarGuessActivityOpen.value) return "";
-
-  const fourthSunday = getFourthSundayOfMonth();
-  const month = fourthSunday.getMonth() + 1;
-  const date = fourthSunday.getDate();
-  return `月赛助威仅在每月第四个周日 (${month}月${date}日) 和第五个周日（如有）00:00-19:55 开放`;
-});
+onBeforeUnmount(() => clearInterval(warGuessTimer));
+const warGuessAvailability = computed(() => getWarGuessAvailability(warGuessClock.value));
+const isWarGuessActivityOpen = computed(() => warGuessAvailability.value.open);
+const warGuessActivityTip = computed(() => warGuessAvailability.value.tip);
 
 const selectedTokens = ref([]);
 const tokenTaskWarnings = ref({});
@@ -4450,6 +4387,11 @@ const warGuessRowProps = (row) => {
 };
 
 const openWarGuessModal = () => {
+  const availability = getWarGuessAvailability();
+  if (!availability.open) {
+    message.warning(availability.tip);
+    return;
+  }
   showWarGuessModal.value = true;
   // Reset selection
   selectedWarGuessLegionId.value = null;
@@ -4522,6 +4464,11 @@ const fetchWarGuessRank = async () => {
 };
 
 const handleWarGuessCheer = async () => {
+  const availability = getWarGuessAvailability();
+  if (!availability.open) {
+    message.warning(availability.tip);
+    return;
+  }
   if (!selectedWarGuessLegionId.value) {
     message.warning("请先选择一个俱乐部");
     return;
@@ -8473,8 +8420,6 @@ const { finishFeudatoryBatch, batchReleaseFeudatory, pushFeudatoryInfo, batchAut
 const tasksMainLevel = createTasksMainLevel(createTaskDeps());
 const { batchPushMainLevelInfo, pushMainLevelInfo } = tasksMainLevel;
 
-const tasksFootball = createTasksFootball(createTaskDeps());
-const { batchFootballBet } = tasksFootball;
 
 const { batchMatchRoom } = createTasksMatchRoom(createTaskDeps());
 
@@ -8593,27 +8538,11 @@ const getScheduledTaskFunction = (name) => {
     legionStoreBuySkinCoins,
     batchAutoStarBook,
     batchBuyDreamItems,
-    batchFootballBet,
     batchApexGuess,
     batchMatchRoom,
     store_syncpurchaseconfig,
   };
   return Object.hasOwn(registry, name) ? registry[name] : undefined;
-};
-
-// 盐杯竞猜 pick 选择
-const footballPick = ref(3);
-const footballPickOptions = [
-  { label: "主胜", value: 1 },
-  { label: "平局", value: 2 },
-  { label: "客胜", value: 3 },
-];
-const footballPickLabel = computed(() => {
-  return footballPickOptions.find((o) => o.value === footballPick.value)?.label || "";
-});
-const onFootballPickChange = async (val) => {
-  footballPick.value = val;
-  await batchFootballBet(val);
 };
 
 const clubSelectionOptions = computed(() => getClubOptions(tokens.value));

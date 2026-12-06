@@ -44,7 +44,6 @@ export const TASK_GROUPS = [
       "batchClaimPeachTasks",
       "batchGoldenCheer",
       "batchWarGuessCheer",
-      "batchFootballBet",
       "batchApexGuess"
     ]
   },
