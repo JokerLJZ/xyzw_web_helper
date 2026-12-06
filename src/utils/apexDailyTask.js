@@ -281,7 +281,7 @@ async function runAccount({ guessOnly = false, initialRole, accountId, send, con
   // 每个开放赛程先完整分页，再逐组选择支持人数较多的一方；已预测的对阵保持原选择。
   let guesses = 0;
   const guessLists = new Map();
-  for (const round of rules.getCurrentRounds(season, now())) {
+  for (const round of checkedToday ? [] : rules.getCurrentRounds(season, now())) {
     for (const tab of rules.getGuessTabs(round, season, now())) {
       guard();
       if (!rules.canGuessNow(tab.state)) continue;
@@ -400,5 +400,5 @@ async function runAccount({ guessOnly = false, initialRole, accountId, send, con
     code: unconfirmed.find(attempt => attempt.error?.code !== undefined)?.error.code,
   });
   guard(); if (!guessOnly) record.checkedDay = today.day; save();
-  return { status: "completed", reason: `逐鹿盐山检查完成，新增${guesses}次预测，领取${rewards}份竞猜奖励${checkedToday ? "（已复查当天开放场次）" : ""}`, guesses, rewards };
+  return { status: "completed", reason: `逐鹿盐山检查完成，新增${guesses}次预测，领取${rewards}份竞猜奖励${checkedToday ? "（今天已检查，跳过重复预测）" : ""}`, guesses, rewards };
 }

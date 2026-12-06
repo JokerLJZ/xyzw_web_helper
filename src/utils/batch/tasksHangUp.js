@@ -3,7 +3,6 @@
  * 包含: claimHangUpRewards, batchUpgradeHangUpAndClaimOrderRewards, claimHangUpRewardsFiveTimes, batchAddHangUpTime, batchStudy, batchclubsign
  */
 
-import { getWarGuessAvailability } from "../warGuessSchedule.js";
 import {
   claimAvailableHangUpOrderRewards,
   formatHangUpOrderRewards,
@@ -639,7 +638,7 @@ export function createTasksHangUp(deps) {
    * @param {number} legionId - 俱乐部ID
    * @param {number} guessCoin - 竞猜币数量
    */
-  const batchWarGuessCheer = async (legionId, guessCoin, closesAt) => {
+  const batchWarGuessCheer = async (legionId, guessCoin) => {
     if (selectedTokens.value.length === 0) {
       message.warning("请先选择账号");
       return;
@@ -696,22 +695,13 @@ export function createTasksHangUp(deps) {
           5000,
         );
 
-        const byHeat = legionId === "highestHeat";
-        let targetId = legionId;
         let totalGuessNum = 0;
-        if (byHeat && !rankRes?.list) throw Error("未取得月赛助威榜单");
         if (rankRes && rankRes.list) {
           let list = [];
           if (Array.isArray(rankRes.list)) {
             list = rankRes.list;
           } else {
             list = Object.values(rankRes.list);
-          }
-          if (byHeat) {
-            if (!list.length || list.some(row => !row.id || !Number.isFinite(Number(row.totalNum ?? 0)))) throw Error("月赛榜单数据异常");
-            const target = list.reduce((best,row) => Number(row.totalNum || 0) > Number(best.totalNum || 0) ? row : best);
-            targetId = target.id;
-            addLog({time:new Date().toLocaleTimeString(), type:"info", message:`${token.name} 按热度选择 ${target.name || target.id}（${target.totalNum || 0}）`});
           }
           totalGuessNum = list.reduce((sum, item) => sum + (item.guessNum || 0), 0);
         }
@@ -726,7 +716,7 @@ export function createTasksHangUp(deps) {
              return;
         }
 
-        let coinToUse = Number(guessCoin) - (byHeat ? totalGuessNum : 0);
+        let coinToUse = Number(guessCoin);
         const remaining = 20 - totalGuessNum;
         
         if (coinToUse > remaining) {
@@ -743,11 +733,10 @@ export function createTasksHangUp(deps) {
              return;
         }
 
-        if (byHeat && (closesAt ? Date.now() >= closesAt : !getWarGuessAvailability().open)) throw Error("月赛助威窗口已关闭");
         const result = await tokenStore.sendMessageWithPromise(
           tokenId,
           "warguess_startguess",
-          { guessCoin: coinToUse, legionId: targetId },
+          { guessCoin: coinToUse, legionId: legionId },
           5000,
         );
 
