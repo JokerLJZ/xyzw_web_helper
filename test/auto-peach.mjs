@@ -1,0 +1,34 @@
+import assert from 'node:assert/strict';
+import {choosePeachShip, choosePeachEnemy, createPeachQueue} from '../src/utils/auto-peach.mjs';
+const ship = (x, friends, enemies) => ({ position: {x,y:1}, friendQueue:Array(friends), enemyQueue:Array(enemies) });
+const near = ship(2,0,1), far = ship(9,2,1);
+const field = {self:{position:{x:1,y:1}},carData:new Map([[1,near],[2,far]])};
+const map = {map:{refreshMarchData(){}},marchArr:x=>Array.from({length:x-1},()=>({preTile:{x:1,y:1}}))};
+assert.equal(choosePeachShip(field,map).id,2);
+far.enemyQueue.length=2;
+assert.equal(choosePeachShip(field,map).id,1);
+near.isEndMarch=true;
+assert.equal(choosePeachShip(field,map).id,2);
+far.enemyQueue=[{energy:100,roleId:1},{energy:90,roleId:2},{energy:99,roleId:3}];
+assert.equal(choosePeachEnemy(far,100,id=>id!==2).roleId,3);
+let time=0;
+const queue=createPeachQueue(700,()=>time,async ms=>{time+=ms});
+const sent=[];
+await Promise.all([queue(()=>sent.push(time)),queue(()=>sent.push(time),()=>false),queue(()=>sent.push(time))]);
+assert.deepEqual(sent,[0,700]);
+const {takePeachTurn} = await import('../src/utils/auto-peach.mjs');
+const actions=[];
+Object.assign(field.self,{state:'idle',roleId:15});
+field.getRoleMarch=()=>null;
+field.roleToCarId=new Map([[15,2]]);
+const runtime={module:{lPWarData:{battlefield:field,notifyData:{canStartChallengeTip2:()=>true}},
+  sourceMap:map,sendBattle:id=>actions.push(['fight',id])},
+  topUI:{sendMarch:id=>actions.push(['board',id])},roleStates:{idle:'idle',march:'march'},strengthUplimit:100};
+takePeachTurn(runtime);
+field.self.isOnCar=true;
+takePeachTurn(runtime);
+far.isEndMarch=true;
+near.isEndMarch=false;
+field.self.isOnCar=false;
+takePeachTurn(runtime);
+assert.deepEqual(actions,[['board',2],['fight',2],['board',1]]);

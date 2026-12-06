@@ -61,6 +61,16 @@
             <span>主线推关</span>
           </router-link>
           <router-link
+            to="/admin/auto-peach"
+            class="nav-item"
+            active-class="active"
+          >
+            <n-icon>
+              <ArrowUpCircle />
+            </n-icon>
+            <span>自动蟠桃</span>
+          </router-link>
+          <router-link
             to="/admin/data-backup"
             class="nav-item"
             active-class="active"
@@ -175,6 +185,16 @@
             <ArrowUpCircle />
           </n-icon>
           <span>主线推关</span>
+        </router-link>
+          <router-link
+          to="/admin/auto-peach"
+          class="drawer-item"
+          @click="isMobileMenuOpen = false"
+        >
+          <n-icon>
+            <ArrowUpCircle />
+          </n-icon>
+          <span>自动蟠桃</span>
         </router-link>
         <router-link
           to="/admin/data-backup"

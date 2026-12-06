@@ -122,6 +122,11 @@ const my_routes = [
         }
       },
       {
+        path: 'auto-peach',
+        component: () => import('@/views/AutoPeach.vue'),
+        meta: { title: '自动蟠桃' }
+      },
+      {
         path: 'PushingLevels',
         name: 'PushingLevelsAdmin',
         component: () => import('@/views/PushingLevels.vue'),
