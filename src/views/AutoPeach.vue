@@ -1,7 +1,7 @@
 <template>
   <main>
     <h1>自动蟠桃</h1>
-    <p>从 NAS 工作台选择参与账号。启动后可关闭网页，后台继续登船和攻击。</p>
+    <p>在 NAS 工作台按分组或俱乐部选择账号并保存。后台按游戏场次自动进场，可在同一页面查看蟠桃实时日志。</p>
     <form @submit.prevent="openWorkbench">
       <label>NAS 工作台地址 <input type="url" required v-model="address" placeholder="https://"></label>
       <button>打开自动蟠桃</button>
