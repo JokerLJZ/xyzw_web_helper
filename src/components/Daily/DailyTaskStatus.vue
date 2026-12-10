@@ -181,6 +181,14 @@
               <span class="switch-label">领取邮件奖励</span>
               <n-switch v-model:value="settings.claimEmail" />
             </div>
+            <div class="switch-row">
+              <span class="switch-label" title="仅周五随日常任务领取当前周活动商店的免费福利">领取周活动福利</span>
+              <n-switch v-model:value="settings.claimWeeklyActivityBenefit" />
+            </div>
+            <div class="switch-row">
+              <span class="switch-label" title="领取本轮扭蛋已达标的累计奖励">领取扭蛋奖励</span>
+              <n-switch v-model:value="settings.claimGachaRewards" />
+            </div>
             <div class="switch-row"><span class="switch-label">周一星级挑战一次（保存阵容）</span><n-switch v-model:value="settings.mondayNightmareStarOnce" /></div>
             <div class="switch-row">
               <span class="switch-label" title="每周二先领取附件并核对，再删除系统邮件和游戏公告">周二领取并删除系统邮件与公告</span>
@@ -409,6 +417,8 @@ const settings = reactive({
   genieChallengeEnable: false,
   monthlyFishTopUpEnable: true,
   monthlyArenaTopUpEnable: true,
+  claimWeeklyActivityBenefit: true,
+  claimGachaRewards: true,
   commandDelay: 500,
   taskDelay: 500,
 });
@@ -439,6 +449,8 @@ const defaultDailySettings = {
   genieChallengeEnable: false,
   monthlyFishTopUpEnable: true,
   monthlyArenaTopUpEnable: true,
+  claimWeeklyActivityBenefit: true,
+  claimGachaRewards: true,
   commandDelay: 500,
   taskDelay: 500,
 };

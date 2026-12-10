@@ -243,6 +243,8 @@ export const defaultSettings = {
   genieChallengeEnable: false,
   monthlyFishTopUpEnable: true,
   monthlyArenaTopUpEnable: true,
+  claimWeeklyActivityBenefit: true,
+  claimGachaRewards: true,
 };
 
 // 默认批量设置
@@ -329,6 +331,8 @@ export const defaultTemplate = {
   genieChallengeEnable: false,
   monthlyFishTopUpEnable: true,
   monthlyArenaTopUpEnable: true,
+  claimWeeklyActivityBenefit: true,
+  claimGachaRewards: true,
 };
 
 // 默认任务表单

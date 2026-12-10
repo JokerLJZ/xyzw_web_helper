@@ -1,5 +1,5 @@
 import { runPetMerge } from "../petMerge.js";
-import { getClaimableGachaStages, gachaBody } from "../gachaRewards.js";
+import { claimGachaRewards } from "../gachaRewards.js";
 import { activatePetBooks, equipHighestLevelPet, concentratePetExperience } from "../petManagement.js";
 /** 抓包：PetService.useEXPItem，消耗15001；响应pets仅含槽位增量。 */
 export function getPetUpgradeTargets(role) {
@@ -75,26 +75,13 @@ export function createPetTasks(deps) {
             continue;
           }
           if (claimRewards) {
-            const info = gachaBody(await tokenStore.sendMessageWithPromise(id, "gacha_getinfo", {}, 15000));
-            const stages = getClaimableGachaStages(info?.roleGacha);
-            const state = { ...info.roleGacha, claimedStageIdMap: { ...info.roleGacha.claimedStageIdMap } };
-            if (!stages.length) log(`本轮扭蛋${state.stageGachaCnt}次，没有可领取的累计奖励`);
-            let failures = 0;
-            for (const { id: stageId, num } of stages) {
-              if (shouldStop.value) break;
-              if (!getClaimableGachaStages(state).some(s => s.id === stageId)) continue;
-              try {
-                const response = gachaBody(await tokenStore.sendMessageWithPromise(id, "gacha_claimstagereward", { stageId }, 15000));
-                if (response?.roleGacha?.claimedStageIdMap?.[stageId] !== true) throw new Error("响应未确认领取成功");
-                Object.assign(state, response.roleGacha, { claimedStageIdMap: { ...state.claimedStageIdMap, ...response.roleGacha.claimedStageIdMap } });
-                log(`扭蛋阶段${stageId}（${num}次）奖励领取成功`, "success");
-              } catch (error) {
-                failures++;
-                log(`扭蛋阶段${stageId}未领取：${error.message}`, "warning");
-              }
-              await new Promise((resolve) => setTimeout(resolve, Math.max(500, Number(delayConfig?.command) || 0)));
-            }
-            tokenStatus.value[id] = shouldStop.value ? "stopped" : failures ? "failed" : "completed";
+            const result = await claimGachaRewards({
+              send: (cmd, params) => tokenStore.sendMessageWithPromise(id, cmd, params, 15000),
+              log: (message, type = "info") => log(message, type),
+              shouldStop: () => shouldStop.value,
+              wait: ms => new Promise((resolve) => setTimeout(resolve, Math.max(ms, Number(delayConfig?.command) || 0))),
+            });
+            tokenStatus.value[id] = shouldStop.value ? "stopped" : result.failures ? "failed" : "completed";
             continue;
           }
           if (mergePets || management === "alt") {

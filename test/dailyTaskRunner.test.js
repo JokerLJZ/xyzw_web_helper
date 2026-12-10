@@ -52,6 +52,9 @@ const settings = {
   dreamEnable: false,
   monthlyFishTopUpEnable: false,
   monthlyArenaTopUpEnable: false,
+  // 新增的两项领奖默认关闭，避免日常任务用例随星期与服务器返回变化。
+  claimWeeklyActivityBenefit: false,
+  claimGachaRewards: false,
 };
 function fixture(progress = {}) {
   const calls = [];
@@ -1404,4 +1407,72 @@ test("角色查询限流日志包含具体失败指令", async () => {
   f.runner.callbacks = { onLog: entry => logs.push(entry.message) };
   await assert.rejects(f.runner.refreshServerRole("account-a"));
   assert.equal(logs.filter(message => message.includes("请求失败 [role_getroleinfo]")).length, 2);
+});
+
+test("扭蛋领奖开启时按服务器返回的阶段领取奖励", async () => {
+  const f = fixture();
+  const send = f.store.sendMessageWithPromise;
+  f.store.sendMessageWithPromise = async (id, cmd, params) => {
+    if (cmd === "gacha_getinfo") {
+      f.calls.push({ cmd, params });
+      return { roleGacha: { stageGachaCnt: 10, claimedStageIdMap: {} } };
+    }
+    if (cmd === "gacha_claimstagereward") {
+      f.calls.push({ cmd, params });
+      return { roleGacha: { stageGachaCnt: 10, claimedStageIdMap: { [params.stageId]: true } } };
+    }
+    return send(id, cmd, params);
+  };
+  const runner = f.runner();
+  await runner.run("account-a", {}, { ...settings, claimGachaRewards: true });
+  assert.deepEqual(
+    f.calls.filter((c) => c.cmd === "gacha_claimstagereward").map((c) => c.params),
+    [{ stageId: 1 }],
+  );
+  assert.equal(runner.runIssues.length, 0);
+});
+
+test("扭蛋状态缺失时按正常跳过，不中断整轮日常任务", async () => {
+  const f = fixture();
+  const runner = f.runner();
+  await runner.run("account-a", {}, { ...settings, claimGachaRewards: true });
+  assert.equal(runner.runIssues.length, 0);
+  assert.ok(f.calls.some((c) => c.cmd === "gacha_getinfo"));
+  assert.ok(f.calls.some((c) => c.cmd === "discount_getdiscountinfo"));
+});
+
+test("周活动福利仅周五执行，周五按周商店免费商品领取", async () => {
+  const build = (now) => {
+    const f = fixture();
+    const send = f.store.sendMessageWithPromise;
+    f.store.sendMessageWithPromise = async (id, cmd, params) => {
+      if (cmd === "activity_get") {
+        f.calls.push({ cmd, params });
+        return {
+          activity: {
+            activity: [
+              {
+                id: 6,
+                type: 4,
+                name: "限时商店",
+                data: { goodsList: [{ price: 0, rewardList: [{ itemId: 1001, value: 5 }] }] },
+              },
+            ],
+            myTotalInfo: { 1: { stage: 1 } },
+          },
+        };
+      }
+      return send(id, cmd, params);
+    };
+    return { f, runner: f.runner({ now: () => now }) };
+  };
+  const friday = build(Date.UTC(2026, 11, 11, 12));
+  await friday.runner.run("account-a", {}, { ...settings, claimWeeklyActivityBenefit: true });
+  assert.deepEqual(
+    friday.f.calls.filter((c) => c.cmd === "activity_buystoregoods").map((c) => c.params),
+    [{ activityId: 6, goodsIndex: 0, buyNum: 1 }],
+  );
+  const thursday = build(Date.UTC(2026, 11, 10, 12));
+  await thursday.runner.run("account-a", {}, { ...settings, claimWeeklyActivityBenefit: true });
+  assert.equal(thursday.f.calls.filter((c) => c.cmd === "activity_buystoregoods").length, 0);
 });

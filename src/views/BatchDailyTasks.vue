@@ -1104,6 +1104,14 @@
               <span class="switch-label">领取邮件奖励</span
               ><n-switch v-model:value="currentSettings.claimEmail" />
             </div>
+            <div class="switch-row">
+              <span class="switch-label" title="仅周五随日常任务领取当前周活动商店的免费福利">领取周活动福利</span
+              ><n-switch v-model:value="currentSettings.claimWeeklyActivityBenefit" />
+            </div>
+            <div class="switch-row">
+              <span class="switch-label" title="领取本轮扭蛋已达标的累计奖励">领取扭蛋奖励</span
+              ><n-switch v-model:value="currentSettings.claimGachaRewards" />
+            </div>
             <div class="switch-row"><span class="switch-label">周一星级挑战一次（保存阵容）</span><n-switch v-model:value="currentSettings.mondayNightmareStarOnce" /></div>
             <div class="switch-row">
               <span class="switch-label" title="每周二先领取附件并核对，再删除系统邮件和游戏公告">周二领取并删除系统邮件与公告</span>
@@ -1253,6 +1261,14 @@
             <div class="switch-row">
               <span class="switch-label">领取邮件奖励</span
               ><n-switch v-model:value="currentTemplate.claimEmail" />
+            </div>
+            <div class="switch-row">
+              <span class="switch-label" title="仅周五随日常任务领取当前周活动商店的免费福利">领取周活动福利</span
+              ><n-switch v-model:value="currentTemplate.claimWeeklyActivityBenefit" />
+            </div>
+            <div class="switch-row">
+              <span class="switch-label" title="领取本轮扭蛋已达标的累计奖励">领取扭蛋奖励</span
+              ><n-switch v-model:value="currentTemplate.claimGachaRewards" />
             </div>
             <div class="switch-row"><span class="switch-label">周一星级挑战一次（保存阵容）</span><n-switch v-model:value="currentTemplate.mondayNightmareStarOnce" /></div>
             <div class="switch-row">
@@ -3906,6 +3922,7 @@
 
 <script setup>
 import { getWarGuessAvailability } from "@/utils/warGuessSchedule.js";
+import { getCurrentActivityWeek as currentActivityWeek } from "@/utils/activityWeek.js";
 import { getClubOptions, getClubTokenIds } from "@/utils/tokenClubInfo.js";
 import { APEX_SHOP_OPTIONS } from '@/utils/apexShop.js';
 import { ALT_REFINE_ATTRIBUTES, ALT_REFINE_COLORS } from "@/utils/altRefinePolicy.js";
@@ -4243,25 +4260,7 @@ const isarenaActivityOpen = computed(() => {
   const hour = new Date().getHours();
   return hour >= 6 && hour < 22;
 });
-const getCurrentActivityWeek = computed(() => {
-  const now = new Date();
-  const start = new Date("2025-12-12T12:00:00"); // 起始时间：黑市周开始
-  const weekDuration = 7 * 24 * 60 * 60 * 1000; // 一周毫秒数
-  const cycleDuration = 3 * weekDuration; // 三周期毫秒数
-
-  const elapsed = now - start;
-  if (elapsed < 0) return null; // 活动开始前
-
-  const cyclePosition = elapsed % cycleDuration;
-
-  if (cyclePosition < weekDuration) {
-    return "黑市周";
-  } else if (cyclePosition < 2 * weekDuration) {
-    return "招募周";
-  } else {
-    return "宝箱周";
-  }
-});
+const getCurrentActivityWeek = computed(() => currentActivityWeek());
 
 const isWeirdTowerActivityOpen = computed(() => {
   if (getCurrentActivityWeek.value !== "黑市周") return false;
@@ -4510,6 +4509,8 @@ const currentSettings = reactive({
   genieChallengeEnable: false,
   monthlyFishTopUpEnable: true,
   monthlyArenaTopUpEnable: true,
+  claimWeeklyActivityBenefit: true,
+  claimGachaRewards: true,
 });
 
 // Task Template State
@@ -4549,6 +4550,8 @@ const currentTemplate = reactive({
   genieChallengeEnable: false,
   monthlyFishTopUpEnable: true,
   monthlyArenaTopUpEnable: true,
+  claimWeeklyActivityBenefit: true,
+  claimGachaRewards: true,
 });
 
 // Account Template References
@@ -7250,6 +7253,8 @@ const loadSettings = (tokenId) => {
   genieChallengeEnable: false,
       monthlyFishTopUpEnable: true,
       monthlyArenaTopUpEnable: true,
+      claimWeeklyActivityBenefit: true,
+      claimGachaRewards: true,
     };
     return raw ? { ...defaultSettings, ...JSON.parse(raw) } : defaultSettings;
   } catch (error) {
@@ -7309,6 +7314,8 @@ const openTaskTemplateModal = () => {
   genieChallengeEnable: false,
     monthlyFishTopUpEnable: true,
     monthlyArenaTopUpEnable: true,
+    claimWeeklyActivityBenefit: true,
+    claimGachaRewards: true,
   });
   currentTemplateName.value = "";
   showTaskTemplateModal.value = true;
@@ -7473,6 +7480,8 @@ const resetTemplateForm = () => {
   genieChallengeEnable: false,
     monthlyFishTopUpEnable: true,
     monthlyArenaTopUpEnable: true,
+    claimWeeklyActivityBenefit: true,
+    claimGachaRewards: true,
   });
 };
 

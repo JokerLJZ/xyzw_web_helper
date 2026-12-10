@@ -1,5 +1,8 @@
 import { runNightmareStarOnce } from "./nightmareStarChallenge.js";
 import { claimMailRewards } from "./claimMailRewards.js";
+import { claimWeeklyActivityBenefit } from "./weeklyActivityBenefit.js";
+import { getCurrentActivityWeek } from "./activityWeek.js";
+import { claimGachaRewards } from "./gachaRewards.js";
 import { runMondayFreeJade } from "./mondayFreeJade.js";
 import { runDailyMatchRoom } from "./dailyMatchRoom.js";
 import { cleanupMondayMail } from "./mondayMailCleanup.js";
@@ -306,6 +309,17 @@ const isFreeGachaOpenDay = () => {
 const isMonday = () => {
   return new Date().getDay() === 1;
 };
+
+/**
+ * 日常任务里的两项领奖是否执行。
+ * 周活动福利只在周五执行，周五条件在实际执行时判定；旧配置缺少字段时按开启处理。
+ */
+export function dailyClaimOptions(settings = {}, now = new Date()) {
+  return {
+    weeklyActivityBenefit: settings.claimWeeklyActivityBenefit !== false && now.getDay() === 5,
+    gachaRewards: settings.claimGachaRewards !== false,
+  };
+}
 
 const ARENA_BATTLE_PASS_TYPE = 2;
 const NEW_ARENA_BATTLE_PASS_REWARD_TIME = 1776031200000;
@@ -1466,6 +1480,8 @@ export class DailyTaskRunner {
         genieChallengeEnable: false,
         monthlyFishTopUpEnable: true,
         monthlyArenaTopUpEnable: true,
+        claimWeeklyActivityBenefit: true,
+        claimGachaRewards: true,
       };
       return raw ? { ...defaultSettings, ...JSON.parse(raw) } : defaultSettings;
     } catch (error) {
@@ -2048,6 +2064,47 @@ export class DailyTaskRunner {
           stopped: () => this.callbacks?.shouldStop?.() === true,
           log: (text, type = "info") => this.logDetail(text, type),
         }),
+      });
+    }
+
+    // 周活动福利只在周五随日常任务执行，周五条件按服务器时间在实际执行时判定。
+    const serverDate = new Date(this.serverNow(tokenId));
+    const claimOptions = dailyClaimOptions(settings, serverDate);
+    if (settings.claimWeeklyActivityBenefit !== false) {
+      if (claimOptions.weeklyActivityBenefit) {
+        taskList.push({
+          name: "领取周活动福利",
+          execute: () => claimWeeklyActivityBenefit({
+            send: (cmd, params) => this.executeGameCommand(tokenId, cmd, params, "", 15000),
+            weekName: getCurrentActivityWeek(serverDate),
+            log: (text, type = "info") => this.logDetail(text, type),
+            stopped: () => this.callbacks?.shouldStop?.() === true,
+            wait: (ms) => this.sleep(ms),
+          }),
+        });
+      } else {
+        this.logDetail("领取周活动福利跳过：仅周五执行", "info");
+      }
+    }
+
+    if (claimOptions.gachaRewards) {
+      taskList.push({
+        name: "领取扭蛋奖励",
+        execute: async () => {
+          try {
+            return await claimGachaRewards({
+              send: (cmd, params) => this.executeGameCommand(tokenId, cmd, params, "", 15000),
+              log: (text, type = "info") => this.logDetail(text, type),
+              shouldStop: () => this.callbacks?.shouldStop?.() === true,
+              wait: (ms) => this.sleep(ms),
+            });
+          } catch (error) {
+            // 服务器未返回完整扭蛋状态时按正常跳过处理，不中断整轮日常任务。
+            if (!/未获取到完整扭蛋次数和领取状态/.test(error.message || "")) throw error;
+            this.logDetail("领取扭蛋奖励跳过：未获取到扭蛋次数与领取状态", "info");
+            return { status: "skipped", reason: "未获取到扭蛋次数与领取状态" };
+          }
+        },
       });
     }
 
