@@ -1,5 +1,27 @@
 import { canRefreshTokenCredentials } from "../tokenCredentialRefresh.js";
 
+/** 凭据失效时对外统一的提示，外部用户据此提醒重新扫码。 */
+export const CREDENTIAL_EXPIRED_MESSAGE = "登录凭据已过期，请重新扫码更新后再执行";
+
+/**
+ * 游戏服务器在会话凭据失效时回执 "token expired"，客户端按同一规则判定
+ * （见 tokenStore 的消息处理与游戏功能页）。普通超时与代理故障不会产生该
+ * 回执，仍按网络故障处理。
+ */
+export function isCredentialExpired(tokenStore, tokenId) {
+  const raw = tokenStore?.wsConnections;
+  const connections =
+    raw && typeof raw === "object" && "value" in raw ? raw.value : raw;
+  const text = String(connections?.[tokenId]?.lastError?.error || "").toLowerCase();
+  return text.includes("token") && text.includes("expired");
+}
+
+function credentialExpiredError() {
+  const error = new Error(CREDENTIAL_EXPIRED_MESSAGE);
+  error.credentialExpired = true;
+  return error;
+}
+
 /** 槽位由调用方持有：重试只替换连接，不重复取得/释放槽位。 */
 export async function connectWithTokenRefresh({ tokenId, getToken, tokenStore, waitForConnection, maxRetries = 2, reconnectDelay = 1000, shouldStop = () => false, sleep = ms => new Promise(resolve => setTimeout(resolve, ms)), log = () => {} }) {
   const checkStopped = () => {
@@ -19,19 +41,29 @@ export async function connectWithTokenRefresh({ tokenId, getToken, tokenStore, w
     const connected = await waitForConnection(tokenId);
     checkStopped();
     if (connected) return true;
+    // 关闭连接会清掉连接状态，先记住失效判定。
+    const expired = isCredentialExpired(tokenStore, tokenId);
     await close();
     checkStopped();
-    if (attempt === retries) break;
+    if (attempt === retries) {
+      if (expired) throw credentialExpiredError();
+      break;
+    }
     const latest = getToken(tokenId);
     if (!latest) throw new Error("账号已移除，取消重连");
     if (!refreshed && canRefreshTokenCredentials(latest)) {
       log("连接未成功，正在从保存的来源重新获取Token…", "warning");
       try { await tokenStore.refreshTokenCredentials(tokenId); }
-      catch { throw new Error("自动重新获取Token失败，请到Token管理检查来源或重新导入；本次连接任务已停止"); }
+      catch (error) {
+        // 同一份来源被游戏方拒绝，说明这份登录凭据已经失效，只能重新扫码。
+        if (error?.credentialRejected) throw credentialExpiredError();
+        throw new Error("自动重新获取Token失败，请到Token管理检查来源或重新导入；本次连接任务已停止");
+      }
       refreshed = true;
       checkStopped();
       log("Token已重新获取，准备使用新凭据重连", "info");
     } else if (!refreshed) {
+      if (expired) throw credentialExpiredError();
       log("该账号没有自动刷新来源，将重连现有Token；失效时需在Token管理重新导入", "warning");
     }
     await sleep(Math.max(0, Number(reconnectDelay) || 0));

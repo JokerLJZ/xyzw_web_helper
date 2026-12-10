@@ -115,6 +115,14 @@ export const transformToken = async (arrayBuffer: ArrayBuffer) => {
       },
     );
     const msg = g_utils.parse(res.data);
+    // 登录接口用 BON 消息的 code 表示拒绝这份登录凭据，门户 game.cjs 同样按此判定。
+    if (msg.code) {
+      const error = new Error(`登录接口返回错误码 ${msg.code}`) as Error & {
+        credentialRejected?: boolean;
+      };
+      error.credentialRejected = true;
+      throw error;
+    }
     const data = msg.getData();
     const currentTime = Date.now();
     const sessId = currentTime * 100 + Math.floor(Math.random() * 100);
