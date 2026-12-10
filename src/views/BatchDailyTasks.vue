@@ -3499,6 +3499,17 @@
                   <label class="setting-label">UID (逗号分隔)</label>
                   <n-input v-model:value="batchSettings.wxpusherUids" placeholder="UID_xxx" size="small" style="width: 200px" />
                 </div>
+                <div class="setting-item" style="flex-direction: row; justify-content: space-between; align-items: center; margin-bottom: 6px;">
+                  <label class="setting-label">批量任务逐批通知</label>
+                  <n-switch
+                    :value="batchSettings.wxpusherBatchEnabled === undefined ? batchSettings.wxpusherEnabled : batchSettings.wxpusherBatchEnabled"
+                    @update:value="(value) => (batchSettings.wxpusherBatchEnabled = value)"
+                  />
+                </div>
+                <div class="setting-item" style="flex-direction: row; justify-content: space-between; align-items: center; margin-bottom: 6px;">
+                  <label class="setting-label">全天任务报告（每天 23:55 汇总）</label>
+                  <n-switch v-model:value="batchSettings.wxpusherDailyReportEnabled" />
+                </div>
                 <div class="setting-item" style="flex-direction: row; justify-content: flex-end; align-items: center;">
                   <n-button size="small" @click="testWxPusher">发送测试消息</n-button>
                 </div>
@@ -8671,6 +8682,7 @@ const sendNotifications = async (title, content, options = {}) => {
   if (
     !options.skipWxPusher &&
     batchSettings.wxpusherEnabled &&
+    batchSettings.wxpusherBatchEnabled !== false &&
     batchSettings.wxpusherAppToken &&
     batchSettings.wxpusherUids
   ) {

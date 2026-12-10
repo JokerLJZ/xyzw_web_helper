@@ -184,6 +184,7 @@ export function createTasksMainLevel(deps) {
   const pushMainLevelInfo = async (results, startTime) => {
     if (
       !batchSettings.wxpusherEnabled ||
+      batchSettings.wxpusherBatchEnabled === false ||
       !batchSettings.wxpusherAppToken ||
       !batchSettings.wxpusherUids
     ) {

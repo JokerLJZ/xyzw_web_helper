@@ -758,6 +758,7 @@ export function createTasksArena(deps) {
 
       if (
         batchSettings.wxpusherEnabled &&
+        batchSettings.wxpusherBatchEnabled !== false &&
         batchSettings.wxpusherAppToken &&
         batchSettings.wxpusherUids
       ) {

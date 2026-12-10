@@ -47,7 +47,7 @@ export function createTasksFeudatory(deps) {
       log('本次未查询到有咸主的账号，不发送 WxPusher 通知');
       return;
     }
-    if (!batchSettings.wxpusherEnabled || !batchSettings.wxpusherAppToken || !batchSettings.wxpusherUids) {
+    if (!batchSettings.wxpusherEnabled || batchSettings.wxpusherBatchEnabled === false || !batchSettings.wxpusherAppToken || !batchSettings.wxpusherUids) {
       log(`检测到 ${report.hits.length} 个账号有咸主，但 WxPusher 未启用或配置不完整，未发送清单`, 'warning');
       message.warning('请在批量任务设置中启用并配置 WxPusher');
       return;
@@ -162,7 +162,7 @@ export function createTasksFeudatory(deps) {
   const pushFeudatoryInfo = async results => {
     const unique = [...new Map(results.map(r => [r.tokenId, r])).values()];
     if (!unique.length) return;
-    if (!batchSettings.wxpusherEnabled || !batchSettings.wxpusherAppToken || !batchSettings.wxpusherUids) {
+    if (!batchSettings.wxpusherEnabled || batchSettings.wxpusherBatchEnabled === false || !batchSettings.wxpusherAppToken || !batchSettings.wxpusherUids) {
       log('WxPusher未配置，咸臣报表未推送', 'warning'); return;
     }
     const storage = deps.storage || globalThis.localStorage;
