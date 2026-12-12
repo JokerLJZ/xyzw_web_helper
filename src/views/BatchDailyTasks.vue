@@ -507,7 +507,6 @@
             <n-tab-pane name="shop" tab="商店与采购">
               <n-space>
                 <n-button size="small" @click="openBlackMarketPurchaseModal" :disabled="isRunning">配置黑市采购清单</n-button>
-                <n-button size="small" :disabled="isRunning" @click="showCheerShopModal = true">配置助威商店采购</n-button>
                 <n-button size="small" @click="store_syncpurchaseconfig" :disabled="isRunning || selectedTokens.length === 0">同步黑市采购清单</n-button>
                 <n-button
                   size="small"
@@ -537,7 +536,7 @@
                 >
                   一键购买俱乐部5皮肤币
                 </n-button>
-                <n-button size="small" :disabled="isRunning || !selectedTokens.length" @click="batchCheerShopPurchase">助威商店采购</n-button>
+                <n-button size="small" :disabled="isRunning || !selectedTokens.length" @click="showCheerShopModal = true">助威商店采购</n-button>
               </n-space>
             </n-tab-pane>
             <n-tab-pane name="monthly" tab="月度补齐">
@@ -3546,14 +3545,17 @@
       </div>
     </n-modal>
 
-    <n-modal v-model:show="showCheerShopModal" preset="card" title="助威商店采购清单" style="width: 620px; max-width: 95%">
-      <p>使用助威币；数量为本期累计采购目标，已购买部分会扣除，0 表示不购买。按下列顺序采购，余额不足时购买可负担数量。商店按游戏周期重置。</p>
+    <n-modal v-model:show="showCheerShopModal" preset="card" title="助威商店采购" style="width: 620px; max-width: 95%">
+      <p>使用助威币；数量为本期累计采购目标，已购买部分会扣除，0 表示不购买。按下列顺序采购，余额不足时购买可负担数量。商店按游戏周期重置。设置完成后可直接开始采购，已达本期目标的商品自动跳过。</p>
       <n-space vertical>
         <div v-for="good in CHEER_SHOP_GOODS" :key="good.id" style="display: flex; justify-content: space-between; gap: 12px">
           <span>{{ good.name }}（{{ good.price }} 助威币 / 份）</span>
           <n-input-number v-model:value="batchSettings.cheerShopPurchases[good.id]" :min="0" :max="good.limit" :precision="0" :disabled="isRunning" style="width: 130px" />
         </div>
-        <n-button type="primary" :disabled="isRunning" @click="saveBatchSettings(); showCheerShopModal = false">保存采购清单</n-button>
+        <n-space>
+          <n-button :disabled="isRunning" @click="saveBatchSettings(); showCheerShopModal = false">保存采购清单</n-button>
+          <n-button type="primary" :disabled="isRunning || !selectedTokens.length" @click="startCheerShopPurchase">开始采购</n-button>
+        </n-space>
       </n-space>
     </n-modal>
     <n-modal v-model:show="showGoldenCheerModal" preset="card" title="黄金天宫助威" style="width: 600px; max-width: 90%">
@@ -8376,6 +8378,13 @@ const {
   batchRedeemCodes,
   collection_claimfreereward,
 } = tasksStore;
+
+// 助威商店采购：设置与执行放在同一个弹窗里。
+const startCheerShopPurchase = () => {
+  saveBatchSettings();
+  showCheerShopModal.value = false;
+  batchCheerShopPurchase();
+};
 
 const { batchRechargeStandard: batchLegacyFullGift } = createTasksRecharge({
   ...createTaskDeps(),
