@@ -18,7 +18,7 @@ export const createLotteryCumulativeClaimer = ({ send, actId, shouldStop, onClai
   let tiers;
   let blocked = false;
   const confirmed = new Set();
-  return async () => {
+  return async (latestInfo) => {
     if (blocked || shouldStop()) return 0;
     let count = 0;
     try {
@@ -27,7 +27,8 @@ export const createLotteryCumulativeClaimer = ({ send, actId, shouldStop, onClai
         tiers = getLotteryCumulativeTiers(currentConfig, actId);
         if (!tiers.length) throw new Error(`未找到活动${actId}的累抽奖励配置`);
       }
-      let info = (await send('activity_getlotteryinfo', {}))?.lotteryInfo;
+      // 抽奖响应已带累计状态时直接复用，省去一次查询。
+      let info = latestInfo ?? (await send('activity_getlotteryinfo', {}))?.lotteryInfo;
       if (!info) throw new Error('缺少累计抽奖状态');
       while (!shouldStop()) {
         const id = getNextUnclaimedLotteryCumulativeId(info, tiers.filter(t => !confirmed.has(t.id)));
