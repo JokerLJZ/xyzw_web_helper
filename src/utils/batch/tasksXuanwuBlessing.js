@@ -15,7 +15,7 @@ import { mapGet } from "@/utils/rechargeActivity";
  * 赐福活动（通行证 + 抽奖）批量任务
  * 顺序执行：任务领取 -> 通行证奖励（先判断）-> 免费珍宝 -> 点卯 -> 抽奖 -> 累抽奖励 -> 抽奖后补领
  *
- * - 非活动最后一天：只做一次单抽，保证完成通行证抽奖任务，不进入多轮循环。
+ * - 非活动最后一天：每天固定抽 DAILY_DRAW_TIMES 次，完成通行证「抽奖N次」日任务，不进入多轮循环。
  * - 活动最后一天：抽到活动道具用完为止，最多 MAX_FULL_ROUNDS 轮，收尾以服务器库存核对。
  * - 所有指令统一走限流保护：出现 200400 等待后重试，连续 MAX_RATE_LIMIT_ROUNDS 轮仍限流则跳过该账号。
  */
@@ -31,6 +31,9 @@ import {
 const WAR_ORDER_SUFFIX = "1";
 const SIGN_SUFFIX = "5";
 const GOODS_SUFFIX = "41";
+
+// 平日每天抽奖次数：完成通行证「抽奖N次」日任务（当前配置含 1/5/10 次三档）
+const DAILY_DRAW_TIMES = 5;
 
 // 最后一天全量抽奖的轮数上限（每轮含抽奖、累抽领奖与补领）
 const MAX_FULL_ROUNDS = 15;
@@ -473,6 +476,52 @@ export function createTasksXuanwuBlessing(deps) {
           return res;
         };
 
+        /**
+         * 平日抽奖：一次请求抽 target 次（库存不足时按库存抽）。
+         * 服务端若不接受该次数，先查库存确认是否已消耗，再降级为逐次单抽，避免重复消耗。
+         */
+        const drawDaily = async (target) => {
+          const before = getBlessingStock(ctx.role, lotteryItemId);
+          try {
+            const res = await draw(target);
+            return { drawn: target, reward: res?.reward || [] };
+          } catch (error) {
+            if (isControlError(error)) throw error;
+            let confirmed = null;
+            try {
+              confirmed = await ctx.readRole();
+              ctx.role = confirmed;
+            } catch (stateError) {
+              if (isControlError(stateError)) throw stateError;
+              reportIssue(`抽奖请求失败且库存无法确认: ${error?.message || "未知错误"}`);
+              return { drawn: 0, reward: [] };
+            }
+            const used = before - getBlessingStock(confirmed, lotteryItemId);
+            if (used > 0) {
+              log(`${tokenName} 抽奖请求失败但库存已减少${used}个，按已抽${used}次处理`, "warning");
+              return { drawn: used, reward: [] };
+            }
+            log(`${tokenName} 抽奖请求失败(${error?.message || "未知错误"})，降级为逐次单抽`, "warning");
+            let drawn = 0;
+            const reward = [];
+            for (let i = 0; i < target; i += 1) {
+              if (getBlessingStock(ctx.role, lotteryItemId) < 1) break;
+              try {
+                const res = await draw(1);
+                drawn += 1;
+                if (res?.reward?.length) reward.push(...res.reward);
+              } catch (singleError) {
+                if (isControlError(singleError)) throw singleError;
+                reportIssue(`抽奖失败: ${singleError?.message || "未知错误"}`);
+                break;
+              }
+              await ctx.wait();
+            }
+            if (drawn === 0) reportIssue(`抽奖失败: ${error?.message || "未知错误"}`);
+            return { drawn, reward };
+          }
+        };
+
         // 抽奖后补领一轮：任务进度可能因抽奖推进
         const claimRound = async () => {
           const latestInfo = await fetchWarOrder(ctx, actId);
@@ -487,17 +536,21 @@ export function createTasksXuanwuBlessing(deps) {
         };
 
         if (!lastDay) {
-          // 非最后一天：只抽一次，保证完成通行证抽奖任务，不做多轮循环
-          if (getBlessingStock(ctx.role, lotteryItemId) >= 1) {
-            const res = await draw(1);
-            lotteryCnt = 1;
-            log(
-              `${tokenName} 平日单抽一次: ${formatReward(res?.reward || []) || "无奖励"}`,
-              "success",
-            );
-            await ctx.wait();
-          } else {
+          // 非最后一天：每天固定抽 DAILY_DRAW_TIMES 次，完成通行证「抽奖N次」日任务，不做多轮循环
+          const stock = getBlessingStock(ctx.role, lotteryItemId);
+          if (stock < 1) {
             log(`${tokenName} 当前活动道具${lotteryItemId}库存为0，跳过抽奖`);
+          } else {
+            const target = Math.min(DAILY_DRAW_TIMES, stock);
+            const { drawn, reward } = await drawDaily(target);
+            lotteryCnt += drawn;
+            if (drawn > 0) {
+              log(
+                `${tokenName} 平日抽奖${drawn}次: ${formatReward(reward) || "无奖励"}`,
+                "success",
+              );
+            }
+            await ctx.wait();
           }
           lotteryRewards += await claimLotteryRewards(lotteryInfo);
           lotteryInfo = undefined;
@@ -558,7 +611,7 @@ export function createTasksXuanwuBlessing(deps) {
         }
 
         log(
-          `${tokenName} 玄武赐福${lastDay ? "（最后一天全量）" : "（平日单抽）"}${shouldStop.value ? "已停止" : issues.length ? "部分完成" : "完成"}: 任务${first.claimed + secondClaimed}, 通行证奖励${passRewards}, 点卯${signCnt}, 抽奖${lotteryCnt}, 累抽奖励${lotteryRewards}档`,
+          `${tokenName} 玄武赐福${lastDay ? "（最后一天全量）" : "（平日抽奖）"}${shouldStop.value ? "已停止" : issues.length ? "部分完成" : "完成"}: 任务${first.claimed + secondClaimed}, 通行证奖励${passRewards}, 点卯${signCnt}, 抽奖${lotteryCnt}, 累抽奖励${lotteryRewards}档`,
           shouldStop.value || issues.length ? "warning" : "success",
         );
 

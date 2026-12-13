@@ -123,13 +123,54 @@ const run = async (options) => {
 
 const of = (calls, cmd) => calls.filter(([name]) => name === cmd).map(([, p]) => p);
 
-test('非最后一天只单抽一次，点卯只领当天，通行证无可领档位时不发请求', async () => {
+test('非最后一天每天抽五次，点卯只领当天，通行证无可领档位时不发请求', async () => {
   const h = await run({ lastDay: false, items: { [PASS_ITEM]: 0, [LOTTERY_ITEM]: 25 } });
-  assert.deepEqual(of(h.calls, 'activity_lottery'), [{ times: 1 }]);
+  assert.deepEqual(of(h.calls, 'activity_lottery'), [{ times: 5 }]);
   assert.deepEqual(of(h.calls, 'activity_claimsignreward'), [{ activityId: signActId, patchDay: 0 }]);
   assert.equal(of(h.calls, 'activity_warorderrewardclaim').length, 0);
   assert.equal(h.status.a, 'completed');
-  assert.ok(h.logs.some((l) => l.message.includes('平日单抽')));
+  assert.ok(h.logs.some((l) => l.message.includes('平日抽奖5次')));
+});
+
+test('平日库存不足五次时按库存抽，不超过库存', async () => {
+  const h = await run({ lastDay: false, items: { [PASS_ITEM]: 0, [LOTTERY_ITEM]: 3 } });
+  assert.deepEqual(of(h.calls, 'activity_lottery'), [{ times: 3 }]);
+  assert.equal(h.state.items[LOTTERY_ITEM].quantity, 0);
+  assert.equal(h.status.a, 'completed');
+});
+
+test('批量抽奖被拒且库存未减少时降级为逐次单抽', async () => {
+  const h = await run({
+    lastDay: false,
+    items: { [PASS_ITEM]: 0, [LOTTERY_ITEM]: 25 },
+    onCommand: async (cmd, p) => {
+      if (cmd === 'activity_lottery' && p.times > 1) throw Error('服务器错误: 200001 - 参数错误');
+      return undefined;
+    },
+  });
+  assert.deepEqual(of(h.calls, 'activity_lottery'), [{ times: 5 }, { times: 1 }, { times: 1 }, { times: 1 }, { times: 1 }, { times: 1 }]);
+  // 抽 5 次后累抽 5 档奖励返还 1 个灵契：25 - 5 + 1
+  assert.equal(h.state.items[LOTTERY_ITEM].quantity, 21);
+  assert.equal(h.status.a, 'completed');
+  assert.ok(h.logs.some((l) => l.message.includes('降级为逐次单抽')));
+});
+
+test('批量抽奖失败但库存已减少时按已抽次数结算，不重复抽', async () => {
+  const h = await run({
+    lastDay: false,
+    items: { [PASS_ITEM]: 0, [LOTTERY_ITEM]: 25 },
+    onCommand: async (cmd, p, state) => {
+      if (cmd === 'activity_lottery' && p.times > 1) {
+        state.items[LOTTERY_ITEM].quantity -= p.times;
+        throw Error('服务器错误: 200002 - 响应超时');
+      }
+      return undefined;
+    },
+  });
+  assert.deepEqual(of(h.calls, 'activity_lottery'), [{ times: 5 }]);
+  assert.equal(h.state.items[LOTTERY_ITEM].quantity, 20);
+  assert.equal(h.status.a, 'completed');
+  assert.ok(h.logs.some((l) => l.message.includes('库存已减少')));
 });
 
 test('通行证先判断：有可领档位才领取，领取后不再空转', async () => {
@@ -174,7 +215,7 @@ test('限流后等待重试，恢复后继续完成', async () => {
     },
   });
   assert.equal(limited, 2);
-  assert.deepEqual(of(h.calls, 'activity_lottery'), [{ times: 1 }, { times: 1 }, { times: 1 }]);
+  assert.deepEqual(of(h.calls, 'activity_lottery'), [{ times: 2 }, { times: 2 }, { times: 2 }]);
   assert.equal(h.status.a, 'completed');
   assert.ok(h.logs.some((l) => l.message.includes('触发限流')));
 });
