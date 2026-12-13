@@ -123,23 +123,26 @@ const run = async (options) => {
 
 const of = (calls, cmd) => calls.filter(([name]) => name === cmd).map(([, p]) => p);
 
-test('非最后一天每天抽五次，点卯只领当天，通行证无可领档位时不发请求', async () => {
+test('非最后一天库存够十连时抽一次十连，点卯只领当天，通行证无可领档位时不发请求', async () => {
   const h = await run({ lastDay: false, items: { [PASS_ITEM]: 0, [LOTTERY_ITEM]: 25 } });
-  assert.deepEqual(of(h.calls, 'activity_lottery'), [{ times: 5 }]);
+  assert.deepEqual(of(h.calls, 'activity_lottery'), [{ times: 10 }]);
   assert.deepEqual(of(h.calls, 'activity_claimsignreward'), [{ activityId: signActId, patchDay: 0 }]);
   assert.equal(of(h.calls, 'activity_warorderrewardclaim').length, 0);
   assert.equal(h.status.a, 'completed');
-  assert.ok(h.logs.some((l) => l.message.includes('平日抽奖5次')));
+  assert.ok(h.logs.some((l) => l.message.includes('平日抽奖10次')));
+  // 正常路径只查一次角色库存，不做多次查询
+  assert.equal(of(h.calls, 'role_getroleinfo').length, 1);
 });
 
-test('平日库存不足五次时按库存抽，不超过库存', async () => {
+test('平日库存不足十连时逐次单抽到用完', async () => {
   const h = await run({ lastDay: false, items: { [PASS_ITEM]: 0, [LOTTERY_ITEM]: 3 } });
-  assert.deepEqual(of(h.calls, 'activity_lottery'), [{ times: 3 }]);
+  assert.deepEqual(of(h.calls, 'activity_lottery'), [{ times: 1 }, { times: 1 }, { times: 1 }]);
   assert.equal(h.state.items[LOTTERY_ITEM].quantity, 0);
   assert.equal(h.status.a, 'completed');
+  assert.ok(h.logs.some((l) => l.message.includes('平日抽奖3次')));
 });
 
-test('批量抽奖被拒且库存未减少时降级为逐次单抽', async () => {
+test('十连被拒且库存未减少时降级为逐次单抽，每天次数不超上限', async () => {
   const h = await run({
     lastDay: false,
     items: { [PASS_ITEM]: 0, [LOTTERY_ITEM]: 25 },
@@ -148,14 +151,20 @@ test('批量抽奖被拒且库存未减少时降级为逐次单抽', async () =>
       return undefined;
     },
   });
-  assert.deepEqual(of(h.calls, 'activity_lottery'), [{ times: 5 }, { times: 1 }, { times: 1 }, { times: 1 }, { times: 1 }, { times: 1 }]);
-  // 抽 5 次后累抽 5 档奖励返还 1 个灵契：25 - 5 + 1
-  assert.equal(h.state.items[LOTTERY_ITEM].quantity, 21);
+  assert.deepEqual(of(h.calls, 'activity_lottery'), [
+    { times: 10 },
+    { times: 1 }, { times: 1 }, { times: 1 }, { times: 1 }, { times: 1 },
+    { times: 1 }, { times: 1 }, { times: 1 }, { times: 1 }, { times: 1 },
+  ]);
+  // 抽 10 次后累抽 5/10 档各返还 1 个灵契：25 - 10 + 2
+  assert.equal(h.state.items[LOTTERY_ITEM].quantity, 17);
   assert.equal(h.status.a, 'completed');
   assert.ok(h.logs.some((l) => l.message.includes('降级为逐次单抽')));
+  // 十连失败才查一次库存确认
+  assert.equal(of(h.calls, 'role_getroleinfo').length, 2);
 });
 
-test('批量抽奖失败但库存已减少时按已抽次数结算，不重复抽', async () => {
+test('十连失败但库存已减少时按已抽次数结算，不重复抽', async () => {
   const h = await run({
     lastDay: false,
     items: { [PASS_ITEM]: 0, [LOTTERY_ITEM]: 25 },
@@ -167,8 +176,8 @@ test('批量抽奖失败但库存已减少时按已抽次数结算，不重复�
       return undefined;
     },
   });
-  assert.deepEqual(of(h.calls, 'activity_lottery'), [{ times: 5 }]);
-  assert.equal(h.state.items[LOTTERY_ITEM].quantity, 20);
+  assert.deepEqual(of(h.calls, 'activity_lottery'), [{ times: 10 }]);
+  assert.equal(h.state.items[LOTTERY_ITEM].quantity, 15);
   assert.equal(h.status.a, 'completed');
   assert.ok(h.logs.some((l) => l.message.includes('库存已减少')));
 });
@@ -215,7 +224,8 @@ test('限流后等待重试，恢复后继续完成', async () => {
     },
   });
   assert.equal(limited, 2);
-  assert.deepEqual(of(h.calls, 'activity_lottery'), [{ times: 2 }, { times: 2 }, { times: 2 }]);
+  // 库存不足十连走单抽：前三次是同一笔单抽的限流重试，之后继续抽到用完
+  assert.deepEqual(of(h.calls, 'activity_lottery'), [{ times: 1 }, { times: 1 }, { times: 1 }, { times: 1 }]);
   assert.equal(h.status.a, 'completed');
   assert.ok(h.logs.some((l) => l.message.includes('触发限流')));
 });
