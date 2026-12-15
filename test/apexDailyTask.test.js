@@ -484,3 +484,33 @@ test("逐鹿盐山直接清单加载不访问旧配置直链", async () => {
   const result = await loadApexDailyConfig(async () => ({ dataBundleVer: "apex-direct-test" }), officialConfigFetch("apex-direct-test", config()));
   assert.ok(result.ApexTaskConf);
 });
+
+
+test("日常助威模式只在北京时间周一、周二、周日查询并助威", async () => {
+  for (const date of ["2026-10-12", "2026-10-13", "2026-10-18"]) {
+    const f = fixture({time: stamp(date + "T10:00:00")});
+    f.options.config.ApexScheduleConf[2].serverDate = date.replaceAll("-", "/");
+    await runApexDailyTask({ ...f.options, supportOnly: true });
+    assert.equal(commands(f, "apex_vote").length, 1, date);
+    assert.ok(f.calls.every(({ cmd }) => ["apex_getroleinfo", "apex_getvotelist", "apex_vote"].includes(cmd)));
+  }
+  const f = fixture({time: stamp("2026-10-14T00:00:00")});
+  assert.equal((await runApexDailyTask({ ...f.options, supportOnly: true })).status, "skipped");
+  assert.deepEqual(f.calls, []);
+});
+
+
+test("先领取大厅任务获得助威道具，再按回查余额助威", async () => {
+  const f = fixture({inventory: 0});
+  f.info.taskProgress[1] = 1;
+  const send = async (cmd, params) => {
+    if (cmd === "apex_taskclaim") f.info.voteItemCnt += 3;
+    return f.options.send(cmd, params);
+  };
+  await runApexDailyTask({ ...f.options, supportOnly: true, send });
+  assert.deepEqual(f.calls.map(({cmd}) => cmd), [
+    "apex_getroleinfo", "apex_taskclaim", "apex_getroleinfo",
+    "apex_getvotelist", "apex_vote", "apex_getroleinfo",
+  ]);
+  assert.equal(commands(f, "apex_vote")[0].params.voteCnt, 3);
+});

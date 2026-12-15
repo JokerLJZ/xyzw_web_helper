@@ -4,7 +4,7 @@ import { runMondayFreeJade } from "./mondayFreeJade.js";
 import { runDailyMatchRoom } from "./dailyMatchRoom.js";
 import { cleanupMondayMail } from "./mondayMailCleanup.js";
 import { normalizeDailyRoleSnapshot, chinaDayStart, arenaAvailability, remainingFreeFishing, rewardProgressText, dailyConditionEnabled, classifyDailyStepResult } from "./dailyTaskPolicy.js";
-import { createApexDailySender, runApexDailyTask } from "./apexDailyTask.js";
+import { createApexDailySender, isApexDailySupportDay, runApexDailyTask } from "./apexDailyTask.js";
 import { runDailyGenieChallenges } from "./dailyGenieChallenges.js";
 import { isChinaMonday, runMondayResourcePurchase } from "./mondayResourcePurchase.js";
 import { ARENA_TARGET, FISH_TARGET } from "@/utils/batch/constants.js";
@@ -1373,7 +1373,7 @@ export class DailyTaskRunner {
       },
     });
     this.roleStateDirty = true;
-    const result = await runApexDailyTask({ accountId: tokenId, initialRole: this.roleSnapshots.get(tokenId), send, stopped, log });
+    const result = await runApexDailyTask({ supportOnly: true, accountId: tokenId, initialRole: this.roleSnapshots.get(tokenId), send, stopped, log });
     this.log(result.reason);
     return result;
   }
@@ -1399,7 +1399,7 @@ export class DailyTaskRunner {
         holyBeastFragmentPurchase: false,
         whiteJadePurchase: false,
         mondayResourcePurchase: false,
-        apexDailyEnable: false,
+        apexDailyEnable: true,
         matchRoomEnable: true,
         freeGachaEnable: true,
         studyEnable: true,
@@ -2084,9 +2084,9 @@ export class DailyTaskRunner {
       );
     }
 
-    if (settings.apexDailyEnable === true) {
+    if (settings.apexDailyEnable === true && isApexDailySupportDay()) {
       taskList.push({
-        name: "逐鹿盐山助威与竞猜",
+        name: "逐鹿盐山助威",
         optional: true,
         execute: () => this.runApexTask(tokenId),
       });

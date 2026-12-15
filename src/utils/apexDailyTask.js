@@ -137,13 +137,18 @@ export async function runApexDailyTask(options) {
 
 export const runApexGuessTask = options => runApexDailyTask({ ...options, guessOnly: true });
 
-async function runAccount({ guessOnly = false, initialRole, accountId, send, config, loadConfig = loadApexDailyConfig, now = Date.now, stopped = () => false, log = () => {}, storage = globalThis.localStorage, pause = ms => new Promise(resolve => setTimeout(resolve, ms)) }) {
+export const isApexDailySupportDay = (now = Date.now()) =>
+  [0, 1, 2].includes(getApexChinaDate(now).weekday);
+
+async function runAccount({ guessOnly = false, supportOnly = false, initialRole, accountId, send, config, loadConfig = loadApexDailyConfig, now = Date.now, stopped = () => false, log = () => {}, storage = globalThis.localStorage, pause = ms => new Promise(resolve => setTimeout(resolve, ms)) }) {
+  if (supportOnly && !isApexDailySupportDay(now()))
+    return { status: "skipped", reason: "逐鹿盐山助威仅在北京时间周一、周二、周日执行" };
   if (!storage?.getItem || !storage?.setItem) throw new Error("无法保存逐鹿盐山执行记录，停止自动操作");
   const key = `apex-daily:v1:${accountId}`;
   const record = JSON.parse(storage.getItem(key) || "{}");
   if (!record || typeof record !== "object" || Array.isArray(record)) throw new Error("逐鹿盐山本地执行记录异常");
   const today = getApexChinaDate(now());
-  const checkedToday = !guessOnly && record.checkedDay === today.day && !record.pending;
+  const checkedToday = !guessOnly && (supportOnly ? record.supportDay : record.checkedDay) === today.day && !record.pending;
   const save = () => storage.setItem(key, JSON.stringify(record));
   const guard = () => {
     if (stopped()) throw Object.assign(new Error("逐鹿盐山任务已停止"), { interrupted: true });
@@ -181,18 +186,20 @@ async function runAccount({ guessOnly = false, initialRole, accountId, send, con
     return conf && conf.season === season && getApexClaimableRounds(rules, season, now()).has(conf.round);
   };
   const isClaimed = (latest, params) => field(field(latest.guessClaimMap, params.scheduleId), params.teamId) === true;
-  // 竞猜逐笔保存；某笔失败不能被后续成功覆盖，也不能阻挡其他可领取项。
-  record.pendingClaims ||= [];
-  if (!Array.isArray(record.pendingClaims)) throw new Error("逐鹿盐山竞猜待确认记录异常");
-  if (record.pending?.command === "apex_guessclaim") {
-    record.pendingClaims.push(record.pending.params);
-    delete record.pending;
+  if (!supportOnly || record.pending?.command === "apex_guessclaim") {
+    // 竞猜逐笔保存；某笔失败不能被后续成功覆盖，也不能阻挡其他可领取项。
+    record.pendingClaims ||= [];
+    if (!Array.isArray(record.pendingClaims)) throw new Error("逐鹿盐山竞猜待确认记录异常");
+    if (record.pending?.command === "apex_guessclaim") {
+      record.pendingClaims.push(record.pending.params);
+      delete record.pending;
+    }
+    record.pendingClaims = record.pendingClaims.filter(params => {
+      if (!params?.teamId || !Number.isSafeInteger(params.scheduleId)) throw new Error("逐鹿盐山竞猜待确认记录异常");
+      return inClaimWindow(params.scheduleId) && !isClaimed(info, params);
+    });
+    save();
   }
-  record.pendingClaims = record.pendingClaims.filter(params => {
-    if (!params?.teamId || !Number.isSafeInteger(params.scheduleId)) throw new Error("逐鹿盐山竞猜待确认记录异常");
-    return inClaimWindow(params.scheduleId) && !isClaimed(info, params);
-  });
-  save();
   // 中断后重新查询，确认历史写操作；跨赛季/周无法可靠复查时不自动重发。
   if (record.pending) {
     const pending = record.pending;
@@ -232,11 +239,14 @@ async function runAccount({ guessOnly = false, initialRole, accountId, send, con
     }
   };
 
-  if (!guessOnly && !checkedToday && today.weekday === 1 && record.supportWeek !== today.week) {
+  if (supportOnly) await claimTasks();
+
+  const canSupportToday = supportOnly || (today.weekday === 1 && record.supportWeek !== today.week);
+  if (!guessOnly && !checkedToday && canSupportToday) {
     const round = rules.getCurrentRounds(season, now()).find(round => rules.checkSupportInTime(round, season, now()));
     const initialCount = count(info.voteItemCnt, "助威道具数量");
-    if (!round) log("周一助威跳过：当前不在可助威窗口");
-    else if (!initialCount) log("周一助威跳过：没有助威道具");
+    if (!round) log("助威跳过：当前不在可助威窗口");
+    else if (!initialCount) log("助威跳过：没有助威道具");
     else {
       const stageInfo = rules.getStageInfoByRound(round, season, now());
       const stage = stageInfo[ApexStageType.TaoTai].isEnable ? ApexStageType.TaoTai : ApexStageType.ZhengShi;
@@ -255,7 +265,7 @@ async function runAccount({ guessOnly = false, initialRole, accountId, send, con
         idx += response.apexVoteList.length;
       }
       if (!target && !voteListEnded) throw new Error("助威清单未完整读取，停止自动助威");
-      if (!target) log("周一助威跳过：没有可助威队伍");
+      if (!target) log("助威跳过：没有可助威队伍");
       else {
         let remaining = initialCount;
         while (remaining > 0) {
@@ -269,14 +279,19 @@ async function runAccount({ guessOnly = false, initialRole, accountId, send, con
           remaining -= voteCnt;
           log(`助威${target.name || target.teamId}成功，使用${voteCnt}个道具，本次剩余${remaining}个`);
         }
-        record.supportWeek = today.week; save();
+        if (supportOnly) record.supportDay = today.day;
+        else record.supportWeek = today.week;
+        save();
       }
     }
     // 同周助威已完成而领奖中断时，重新运行仍应补领大厅奖励。
-    await claimTasks();
-  } else if (!guessOnly && !checkedToday && (today.weekday === 1 || today.weekday === 0)) {
+    if (!supportOnly) await claimTasks();
+  } else if (!supportOnly && !guessOnly && !checkedToday && (today.weekday === 1 || today.weekday === 0)) {
     await claimTasks();
   }
+
+  if (supportOnly)
+    return { status: "completed", reason: checkedToday ? "逐鹿盐山今日已助威" : "逐鹿盐山助威检查完成" };
 
   // 每个开放赛程先完整分页，再逐组选择支持人数较多的一方；已预测的对阵保持原选择。
   let guesses = 0;

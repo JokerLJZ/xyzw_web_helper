@@ -1147,7 +1147,7 @@
               <n-switch v-model:value="currentSettings.mondayResourcePurchase" />
             </div>
             <div class="switch-row">
-              <span class="switch-label" title="周一将全部助威道具用于第一支可助威队伍并领奖，周日领奖；每天预测支持人数较多的队伍（默认关闭）">逐鹿盐山助威与竞猜</span>
+              <span class="switch-label" title="北京时间周一、周二、周日，先领大厅任务奖励，再在官方助威窗口使用道具助威（默认开启，可关闭）">逐鹿盐山助威</span>
               <n-switch v-model:value="currentSettings.apexDailyEnable" />
             </div>
             <div class="switch-row">
@@ -1297,7 +1297,7 @@
               <n-switch v-model:value="currentTemplate.mondayResourcePurchase" />
             </div>
             <div class="switch-row">
-              <span class="switch-label" title="周一将全部助威道具用于第一支可助威队伍并领奖，周日领奖；每天预测支持人数较多的队伍（默认关闭）">逐鹿盐山助威与竞猜</span>
+              <span class="switch-label" title="北京时间周一、周二、周日，先领大厅任务奖励，再在官方助威窗口使用道具助威（默认开启，可关闭）">逐鹿盐山助威</span>
               <n-switch v-model:value="currentTemplate.apexDailyEnable" />
             </div>
             <div class="switch-row">
@@ -4571,7 +4571,7 @@ const currentSettings = reactive({
   holyBeastFragmentPurchase: false,
   whiteJadePurchase: false,
   mondayResourcePurchase: false,
-  apexDailyEnable: false,
+  apexDailyEnable: true,
   matchRoomEnable: true,
   studyEnable: true,
   dreamEnable: true,
@@ -4610,7 +4610,7 @@ const currentTemplate = reactive({
   holyBeastFragmentPurchase: false,
   whiteJadePurchase: false,
   mondayResourcePurchase: false,
-  apexDailyEnable: false,
+  apexDailyEnable: true,
   matchRoomEnable: true,
   studyEnable: true,
   dreamEnable: true,
@@ -7328,7 +7328,7 @@ const loadSettings = (tokenId) => {
       holyBeastFragmentPurchase: false,
       whiteJadePurchase: false,
       mondayResourcePurchase: false,
-      apexDailyEnable: false,
+      apexDailyEnable: true,
       matchRoomEnable: true,
       studyEnable: true,
       dreamEnable: true,
@@ -7387,7 +7387,7 @@ const openTaskTemplateModal = () => {
     holyBeastFragmentPurchase: false,
     whiteJadePurchase: false,
     mondayResourcePurchase: false,
-    apexDailyEnable: false,
+    apexDailyEnable: true,
     matchRoomEnable: true,
     studyEnable: true,
     dreamEnable: true,
@@ -7551,7 +7551,7 @@ const resetTemplateForm = () => {
     holyBeastFragmentPurchase: false,
     whiteJadePurchase: false,
     mondayResourcePurchase: false,
-    apexDailyEnable: false,
+    apexDailyEnable: true,
     matchRoomEnable: true,
     studyEnable: true,
     dreamEnable: true,
