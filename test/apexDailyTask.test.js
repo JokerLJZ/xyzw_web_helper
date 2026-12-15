@@ -50,11 +50,14 @@ function fixture({ time = MONDAY, inventory = 3, voteList, groups, guessMap = {}
 }
 const commands = (f, cmd) => f.calls.filter(call=>call.cmd===cmd);
 
-test("日常和模板默认关闭，新旧账号设置均默认关闭", () => {
-  assert.equal(defaultSettings.apexDailyEnable, false);
-  assert.equal(defaultTemplate.apexDailyEnable, false);
+test("日常和模板默认开启，旧账号设置缺少该字段时也默认开启，已保存的关闭保持关闭", () => {
+  assert.equal(defaultSettings.apexDailyEnable, true);
+  assert.equal(defaultTemplate.apexDailyEnable, true);
   const original = globalThis.localStorage;
   globalThis.localStorage = {getItem:()=>JSON.stringify({claimEmail:true})};
+  try { assert.equal(new DailyTaskRunner({}).loadSettings("a").apexDailyEnable, true); }
+  finally { globalThis.localStorage = original; }
+  globalThis.localStorage = {getItem:()=>JSON.stringify({apexDailyEnable:false})};
   try { assert.equal(new DailyTaskRunner({}).loadSettings("a").apexDailyEnable, false); }
   finally { globalThis.localStorage = original; }
 });

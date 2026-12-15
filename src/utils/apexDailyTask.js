@@ -137,10 +137,13 @@ export async function runApexDailyTask(options) {
 
 export const runApexGuessTask = options => runApexDailyTask({ ...options, guessOnly: true });
 
+/** Only the rewards of the guesses are claimed. The guessing stays untouched. */
+export const runApexClaimTask = options => runApexDailyTask({ ...options, claimOnly: true });
+
 export const isApexDailySupportDay = (now = Date.now()) =>
   [0, 1, 2].includes(getApexChinaDate(now).weekday);
 
-async function runAccount({ guessOnly = false, supportOnly = false, initialRole, accountId, send, config, loadConfig = loadApexDailyConfig, now = Date.now, stopped = () => false, log = () => {}, storage = globalThis.localStorage, pause = ms => new Promise(resolve => setTimeout(resolve, ms)) }) {
+async function runAccount({ guessOnly = false, supportOnly = false, claimOnly = false, initialRole, accountId, send, config, loadConfig = loadApexDailyConfig, now = Date.now, stopped = () => false, log = () => {}, storage = globalThis.localStorage, pause = ms => new Promise(resolve => setTimeout(resolve, ms)) }) {
   if (supportOnly && !isApexDailySupportDay(now()))
     return { status: "skipped", reason: "逐鹿盐山助威仅在北京时间周一、周二、周日执行" };
   if (!storage?.getItem || !storage?.setItem) throw new Error("无法保存逐鹿盐山执行记录，停止自动操作");
@@ -148,7 +151,7 @@ async function runAccount({ guessOnly = false, supportOnly = false, initialRole,
   const record = JSON.parse(storage.getItem(key) || "{}");
   if (!record || typeof record !== "object" || Array.isArray(record)) throw new Error("逐鹿盐山本地执行记录异常");
   const today = getApexChinaDate(now());
-  const checkedToday = !guessOnly && (supportOnly ? record.supportDay : record.checkedDay) === today.day && !record.pending;
+  const checkedToday = !guessOnly && !claimOnly && (supportOnly ? record.supportDay : record.checkedDay) === today.day && !record.pending;
   const save = () => storage.setItem(key, JSON.stringify(record));
   const guard = () => {
     if (stopped()) throw Object.assign(new Error("逐鹿盐山任务已停止"), { interrupted: true });
@@ -242,7 +245,7 @@ async function runAccount({ guessOnly = false, supportOnly = false, initialRole,
   if (supportOnly) await claimTasks();
 
   const canSupportToday = supportOnly || (today.weekday === 1 && record.supportWeek !== today.week);
-  if (!guessOnly && !checkedToday && canSupportToday) {
+  if (!guessOnly && !claimOnly && !checkedToday && canSupportToday) {
     const round = rules.getCurrentRounds(season, now()).find(round => rules.checkSupportInTime(round, season, now()));
     const initialCount = count(info.voteItemCnt, "助威道具数量");
     if (!round) log("助威跳过：当前不在可助威窗口");
@@ -286,7 +289,7 @@ async function runAccount({ guessOnly = false, supportOnly = false, initialRole,
     }
     // 同周助威已完成而领奖中断时，重新运行仍应补领大厅奖励。
     if (!supportOnly) await claimTasks();
-  } else if (!supportOnly && !guessOnly && !checkedToday && (today.weekday === 1 || today.weekday === 0)) {
+  } else if (!supportOnly && !guessOnly && !claimOnly && !checkedToday && (today.weekday === 1 || today.weekday === 0)) {
     await claimTasks();
   }
 
@@ -296,7 +299,7 @@ async function runAccount({ guessOnly = false, supportOnly = false, initialRole,
   // 每个开放赛程先完整分页，再逐组选择支持人数较多的一方；已预测的对阵保持原选择。
   let guesses = 0;
   const guessLists = new Map();
-  for (const round of checkedToday ? [] : rules.getCurrentRounds(season, now())) {
+  for (const round of checkedToday || claimOnly ? [] : rules.getCurrentRounds(season, now())) {
     for (const tab of rules.getGuessTabs(round, season, now())) {
       guard();
       if (!rules.canGuessNow(tab.state)) continue;
