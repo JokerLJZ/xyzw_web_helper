@@ -1,3 +1,18 @@
+export {
+  DEFAULT_SCHEDULED_TASK_RETRY_ROUNDS,
+  MAX_SCHEDULED_TASK_RETRY_ROUNDS,
+  SCHEDULED_TASKS_WITHOUT_ACCOUNT_RETRY,
+  getScheduledTaskRetryRounds,
+  normalizeScheduledTaskRetryRounds,
+  retrySessionKey,
+  retryStateKey,
+  readRetryState,
+  writeRetryState,
+  getUsedRounds,
+  getFailedAccounts,
+  recordAccountAttempt,
+} from "./batch/retryRounds.js";
+
 const terminalStatuses = new Set(["completed", "failed", "pending", "stopped", "skipped"]);
 
 /** Missing or in-progress results never prove completion. */
@@ -21,11 +36,14 @@ export function getDailyRunStatus(result) {
   return Number.isFinite(remaining) && remaining === 0 ? "completed" : "pending";
 }
 
-/** One retry round, only when no more than 30% of the original accounts failed. */
+/** One retry round: every account that clearly failed.
+ *
+ * The share of failed accounts is a statistic.  It never decides whether the
+ * remaining rounds are used, so a wide outage still gets its budget.
+ */
 export function getBatchRetryTokenIds(tokenIds, statuses, stopped = false) {
   if (stopped || !tokenIds.length) return [];
-  const failed = tokenIds.filter(id => statuses[id] === "failed");
-  return failed.length > 0 && failed.length * 10 <= tokenIds.length * 3 ? failed : [];
+  return tokenIds.filter((id) => statuses[id] === "failed");
 }
 
 /** User cancellation is a stopped run; a lost connection remains a failure. */

@@ -2362,6 +2362,17 @@
             <label class="setting-label">运行时间</label>
             <n-time-picker v-model:value="taskForm.runTime" format="HH:mm" />
           </div>
+          <div class="setting-item">
+            <label class="setting-label">首轮后最多重试</label>
+            <n-input-number
+              v-model:value="taskForm.retryRounds"
+              :min="0"
+              :max="20"
+              :step="1"
+              :precision="0"
+            />
+            <small>失败账号在首轮之后最多补跑几轮，0 表示不补跑。当前生效 {{ effectiveTaskRetryRounds }} 轮。</small>
+          </div>
           <div class="setting-item" v-if="taskForm.runType === 'cron'">
             <label class="setting-label">Cron表达式</label>
             <n-input
@@ -3231,6 +3242,26 @@
                   align-items: center;
                 "
               >
+                <label class="setting-label">首轮后最多重试</label>
+                <n-input-number
+                  v-model:value="batchSettings.retryRounds"
+                  :min="0"
+                  :max="20"
+                  :step="1"
+                  :precision="0"
+                  size="small"
+                  style="width: 100px"
+                />
+                <small>日常任务失败账号在首轮之后最多补跑几轮，0 表示不补跑</small>
+              </div>
+              <div
+                class="setting-item"
+                style="
+                  flex-direction: row;
+                  justify-content: space-between;
+                  align-items: center;
+                "
+              >
                 <label class="setting-label">战斗延迟</label>
                 <n-input-number
                   v-model:value="batchSettings.battleDelay"
@@ -3944,7 +3975,7 @@ import {
 } from "vue";
 import { useTokenStore, gameTokens, tokenGroups } from "@/stores/tokenStore";
 import { $emit } from "@/stores/events/index.ts";
-import { getTaskErrorStatus, getBatchRetryTokenIds, getDailyRunStatus, normalizeTaskResultStatus, summarizeScheduledAccount } from "@/utils/scheduledTaskResult.js";
+import { getTaskErrorStatus, getBatchRetryTokenIds, getDailyRunStatus, normalizeTaskResultStatus, summarizeScheduledAccount, getScheduledTaskRetryRounds, normalizeScheduledTaskRetryRounds, DEFAULT_SCHEDULED_TASK_RETRY_ROUNDS, retryStateKey, readRetryState, writeRetryState, getUsedRounds, getFailedAccounts, recordAccountAttempt } from "@/utils/scheduledTaskResult.js";
 import { DailyTaskRunner } from "@/utils/dailyTaskRunner";
 import {
   buildSnapshotWithIndexedDB,
@@ -4785,6 +4816,8 @@ const batchSettings = reactive({
   targetBoxPoints: 1000,
   receiverId: "",
   password: "",
+  // 失败账号在首轮之后最多补跑几轮
+  retryRounds: DEFAULT_SCHEDULED_TASK_RETRY_ROUNDS,
   // 延迟配置（毫秒）
   commandDelay: 500, // 命令间延迟
   taskDelay: 500, // 任务间延迟
@@ -4890,6 +4923,7 @@ const loadBatchSettings = () => {
     }
     batchSettings.cheerShopPurchases = { ...(batchSettings.cheerShopPurchases || {}) };
     batchSettings.weirdTowerClimbCount = normalizeWeirdTowerClimbCount(batchSettings.weirdTowerClimbCount);
+    batchSettings.retryRounds = normalizeScheduledTaskRetryRounds(batchSettings.retryRounds);
     batchSettings.blackMarketPurchaseList = normalizeBlackMarketPurchaseList(batchSettings.blackMarketPurchaseList);
     const normalizedBlackMarket = normalizeBlackMarketSettings(batchSettings);
     batchSettings.blackMarketDiscounts =
@@ -4918,6 +4952,7 @@ const loadBatchSettings = () => {
 const saveBatchSettings = () => {
   try {
     batchSettings.weirdTowerClimbCount = normalizeWeirdTowerClimbCount(batchSettings.weirdTowerClimbCount);
+    batchSettings.retryRounds = normalizeScheduledTaskRetryRounds(batchSettings.retryRounds);
     batchSettings.blackMarketPurchaseList = normalizeBlackMarketPurchaseList(batchSettings.blackMarketPurchaseList);
     const normalizedBlackMarket = normalizeBlackMarketSettings(batchSettings);
     batchSettings.blackMarketDiscounts =
@@ -5042,8 +5077,12 @@ const taskForm = reactive({
   selectedTasks: [], // Selected task function names
   taskConfig: createScheduledTaskConfig(),
   legacyExcludedTokens: [], // Token IDs skipped by legacy tasks
+  retryRounds: DEFAULT_SCHEDULED_TASK_RETRY_ROUNDS, // Rounds after the first attempt
   enabled: true, // Whether the task is enabled
 });
+
+// The rounds that really apply to the task in the form.
+const effectiveTaskRetryRounds = computed(() => getScheduledTaskRetryRounds(taskForm));
 
 const integratedDailyTaskNames = ["claimHangUpRewardsFiveTimes"];
 const legacyTaskNames = [
@@ -5446,6 +5485,7 @@ const openTaskModal = () => {
     selectedTasks: [],
     taskConfig: createScheduledTaskConfig(),
     legacyExcludedTokens: [],
+    retryRounds: DEFAULT_SCHEDULED_TASK_RETRY_ROUNDS,
     enabled: true,
   });
   taskScheduleSelectedGroupIds.value = [];
@@ -5478,6 +5518,7 @@ const editTask = (task) => {
   taskData.legacyExcludedTokens = normalizeTokenIdsByBatchOrder(
     taskData.legacyExcludedTokens || [],
   ).filter((tokenId) => taskData.selectedTokens.includes(tokenId));
+  taskData.retryRounds = normalizeScheduledTaskRetryRounds(taskData.retryRounds);
   Object.assign(taskForm, taskData);
   taskScheduleSelectedGroupIds.value = [];
   showTaskModal.value = true;
@@ -5579,6 +5620,7 @@ const saveTask = () => {
     legacyExcludedTokens: normalizeTokenIdsByBatchOrder(
       taskForm.legacyExcludedTokens,
     ).filter((tokenId) => taskForm.selectedTokens.includes(tokenId)),
+    retryRounds: normalizeScheduledTaskRetryRounds(taskForm.retryRounds),
     enabled: taskForm.enabled,
   };
 
@@ -6723,7 +6765,29 @@ const executeScheduledTask = async (task) => {
       if (shouldStop.value) break;
       await runScheduledAccount(tokenId);
     }
-    for (let retryRound = 1; retryRound <= (task.manual || task.selectedTasks.some(name => ["batchApexShopExchange", "batchCheerShopPurchase", "batchCampfireLottery", "batchLegacyFullGift", "batchAutoFeudatory", "batchReleaseFeudatory"].includes(name)) ? 0 : 2) && !shouldStop.value; retryRound++) {
+    const retryRounds = getScheduledTaskRetryRounds(task);
+    const retryKey = retryStateKey(task);
+    let retryState = readRetryState(retryKey) || { accounts: {} };
+    // A recovered run continues the rounds of the interrupted run.
+    for (const tokenId of availableTokens) {
+      if (!getUsedRounds(retryState, tokenId)) continue;
+      const status = tokenStatus.value[tokenId];
+      if (status !== "failed" && status !== "completed") continue;
+      retryState = recordAccountAttempt(retryState, tokenId, status);
+    }
+    writeRetryState(retryKey, retryState);
+    const failedBefore = getBatchRetryTokenIds(availableTokens, tokenStatus.value, shouldStop.value);
+    // The rounds that the failed accounts have used are not repeated.
+    const usedRounds = failedBefore.length
+      ? Math.max(...failedBefore.map((tokenId) => getUsedRounds(retryState, tokenId)))
+      : 0;
+    if (failedBefore.length) {
+      const failedShare = availableTokens.length
+        ? Math.round((failedBefore.length * 100) / availableTokens.length)
+        : 0;
+      addLog({ time: new Date().toLocaleTimeString(), message: `失败账号 ${failedBefore.length}/${availableTokens.length}（${failedShare}%），按配置补跑第${usedRounds + 1}/${retryRounds}轮`, type: "info" });
+    }
+    for (let retryRound = usedRounds + 1; retryRound <= retryRounds && !shouldStop.value; retryRound++) {
     const retryIds = getBatchRetryTokenIds(availableTokens, tokenStatus.value, shouldStop.value);
     for (const tokenId of retryIds) {
       if (shouldStop.value) break;
@@ -6734,8 +6798,10 @@ const executeScheduledTask = async (task) => {
       }
       tokenTaskReasons.value[tokenId] = [];
       tokenTaskWarnings.value[tokenId] = [];
-      addLog({ time: new Date().toLocaleTimeString(), message: `${tokens.value.find(t => t.id === tokenId)?.name || tokenId}：失败账号第${retryRound}/2轮补跑所选任务`, type: "info" });
+      addLog({ time: new Date().toLocaleTimeString(), message: `${tokens.value.find(t => t.id === tokenId)?.name || tokenId}：失败账号第${retryRound}/${retryRounds}轮补跑所选任务`, type: "info" });
       await runScheduledAccount(tokenId);
+      retryState = recordAccountAttempt(retryState, tokenId, tokenStatus.value[tokenId]);
+      writeRetryState(retryKey, retryState);
     }
 
     }
@@ -8658,14 +8724,33 @@ const startBatch = async () => {
   try {
     await Promise.all(tokenIds.map(runToken));
     if (!scheduledTaskExecutionActive) {
-      for (let retryRound = 1; retryRound <= 2 && !shouldStop.value; retryRound++) {
+      const dailyRetryRounds = getScheduledTaskRetryRounds({
+        selectedTasks: ["startBatch"],
+        retryRounds: batchSettings.retryRounds,
+      });
+      const dailyRetryKey = retryStateKey({ id: "startBatch", occurrence: String(batchStartTime) });
+      let dailyRetryState = readRetryState(dailyRetryKey) || { accounts: {} };
+      const dailyFailedBefore = getBatchRetryTokenIds(tokenIds, tokenStatus.value, shouldStop.value);
+      // The rounds that the failed accounts have used are not repeated.
+      const dailyUsedRounds = dailyFailedBefore.length
+        ? Math.max(...dailyFailedBefore.map((id) => getUsedRounds(dailyRetryState, id)))
+        : 0;
+      if (dailyFailedBefore.length) {
+        const failedShare = tokenIds.length
+          ? Math.round((dailyFailedBefore.length * 100) / tokenIds.length)
+          : 0;
+        addLog({ time: new Date().toLocaleTimeString(), message: `失败账号 ${dailyFailedBefore.length}/${tokenIds.length}（${failedShare}%），按配置补跑第${dailyUsedRounds + 1}/${dailyRetryRounds}轮日常`, type: "info" });
+      }
+      for (let retryRound = dailyUsedRounds + 1; retryRound <= dailyRetryRounds && !shouldStop.value; retryRound++) {
       const retryIds = getBatchRetryTokenIds(tokenIds, tokenStatus.value, shouldStop.value);
       for (const id of retryIds) {
         if (shouldStop.value) break;
-        addLog({ time: new Date().toLocaleTimeString(), message: `${tokens.value.find(t => t.id === id)?.name || id}：失败账号第${retryRound}/2轮补跑日常`, type: "info" });
+        addLog({ time: new Date().toLocaleTimeString(), message: `${tokens.value.find(t => t.id === id)?.name || id}：失败账号第${retryRound}/${dailyRetryRounds}轮补跑日常`, type: "info" });
         tokenTaskReasons.value[id] = [];
         tokenTaskWarnings.value[id] = [];
         await runToken(id);
+        dailyRetryState = recordAccountAttempt(dailyRetryState, id, tokenStatus.value[id]);
+        writeRetryState(dailyRetryKey, dailyRetryState);
       }
       }
     }
