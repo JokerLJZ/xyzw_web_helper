@@ -75,7 +75,7 @@ export function createTasksApex(deps) {
    * 一键批量逐鹿盐山竞猜
    * 自动选每组对阵中助威数最高的队伍
    */
-  const batchApexGuess = async () => {
+  const batchApexGuess = async (options = {}) => {
     if (selectedTokens.value.length === 0) return;
 
     isRunning.value = true;
@@ -101,6 +101,7 @@ export function createTasksApex(deps) {
         });
 
         const result = await runApexGuessTask({
+          ...options,
           accountId: tokenId,
           stopped: () => shouldStop.value,
           send: createApexDailySender({
@@ -140,7 +141,11 @@ export function createTasksApex(deps) {
     message.success("批量逐鹿盐山竞猜结束");
   };
 
+  /** Only the rewards of the guesses are claimed. The guessing stays untouched. */
+  const batchApexClaim = async () => batchApexGuess({ claimOnly: true });
+
   return {
     batchApexGuess,
+    batchApexClaim,
   };
 }
