@@ -475,6 +475,9 @@ export class DailyTaskRunner {
           reason = "黑市采购返回200020，按设置正常跳过";
         if (cmd === "store_purchase" && code === 1300050)
           reason = "未配置有效的黑市采购清单或采购次数";
+        // 金砖不足是账号的正常状态，按正常跳过记录，不计为执行失败。
+        if (cmd === "store_buy" && code === 200060)
+          reason = "金砖数量不足（200060），按正常情况跳过";
         if (reason) {
           this.log(`${description || cmd}：正常跳过（${reason}）`, "info");
           return { status: "skipped", reason };

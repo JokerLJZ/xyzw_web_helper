@@ -1246,6 +1246,7 @@ for (const [cmd, params, code] of [
   ['legion_storebuygoods', { id: 6 }, 2300370],
   ['store_purchase', {}, 1300050],
   ['store_purchase', {}, 200020],
+  ['store_buy', {}, 200060],
 ]) {
   test(`${cmd}/${code} returns normal skip without failure logging`, async () => {
     const f = fixture();
