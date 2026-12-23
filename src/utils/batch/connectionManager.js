@@ -175,13 +175,12 @@ export function createConnectionManager({ tokenStore, batchSettings, addLog }) {
  * 活动状态辅助函数
  * @returns {object} - 活动状态
  */
-export const getActivityStatus = () => {
-  const now = new Date();
+export const getActivityStatus = (now = new Date()) => {
   const day = now.getDay();
   const hour = now.getHours();
 
   // 计算当前活动周
-  const start = new Date("2025-12-12T12:00:00"); // 起始时间：黑市周开始
+  const start = new Date("2025-12-12T12:00:00+08:00"); // 起始时间：黑市周开始
   const weekDuration = 7 * 24 * 60 * 60 * 1000; // 一周毫秒数
   const cycleDuration = 3 * weekDuration; // 三周期毫秒数
 
@@ -200,12 +199,8 @@ export const getActivityStatus = () => {
   }
 
   return {
-    // 车活动开放 (周一到周三)
-    isCarActivityOpen: day >= 1 && day <= 3,
     // 梦境活动开放 (周日、周一、周三、周四)
     ismengjingActivityOpen: day === 0 || day === 1 || day === 3 || day === 4,
-    // 宝库活动开放 (非周一、周二)
-    isbaokuActivityOpen: day !== 1 && day !== 2,
     // 竞技场活动开放 (6点到22点)
     isarenaActivityOpen: hour >= 6 && hour < 22,
     // 当前活动周
