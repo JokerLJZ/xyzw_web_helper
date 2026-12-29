@@ -45,6 +45,7 @@ export const scheduledTaskEffects = {
   batchAdjustBeginnerFormation: "培养指定武将、切换入门阵容并卸下玩具",
   batchEmptyFormation: "保留一名紫将，并卸下玩具和宠物",
   batchUpgradeShoeToy: "按原条件临时换阵并消耗材料升级皮鞋，结束后尝试恢复推图阵容",
+  batchResetHeroAndUpgradeLord: "每次执行时，主公未满6000级会先重置一名最高级英雄，不自动恢复阵容",
   batchUpgradeLordTo6000: "消耗金币和进阶石，主公达到 6000 级或资源不足时停止",
 };
 
@@ -72,7 +73,8 @@ export const availableTasks = [
   { label: "入门阵容", value: "batchAdjustBeginnerFormation" },
   { label: "无将阵容", value: "batchEmptyFormation" },
   { label: "自动升级皮鞋玩具", value: "batchUpgradeShoeToy" },
-  { label: "主公升级至6000级", value: "batchUpgradeLordTo6000" },
+  { label: "重置最高级英雄并升级主公至6000级", value: "batchResetHeroAndUpgradeLord" },
+  { label: "主公升级至6000级（不重置）", value: "batchUpgradeLordTo6000" },
   { label: "竞技大厅商店兑换", value: "batchApexShopExchange" },
   { label: "助威商店采购", value: "batchCheerShopPurchase" },
   { label: "日常任务", value: "startBatch" },

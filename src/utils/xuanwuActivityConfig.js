@@ -11,12 +11,22 @@ export async function loadXuanwuActivityConfig(send, fetchConfig = globalThis.fe
       const config = await loadOfficialTaskConfig(version, fetchConfig);
       return { cumulativeDrawConf: config.cumulativeDrawConf || config.CumulativeDrawConf,
         ActFestivalConf: config.ActFestivalConf,
-        BattlePassMissionConf: config.BattlePassMissionConf };
+        BattlePassMissionConf: config.BattlePassMissionConf,
+        BattlePassConf: config.BattlePassConf };
     })();
     cache.set(version, loading);
     loading.catch(() => { if (cache.get(version) === loading) cache.delete(version); });
   }
   return cache.get(version);
+}
+
+/** 通行证档位：按 exp 升序，字段不完整的档位不参与领取判定。 */
+export function getBlessingPassTiers(config, actId) {
+  const tiers = Object.values(config?.BattlePassConf || {}).filter(t => Number(t.actId) === Number(actId));
+  if (!tiers.length) throw new Error(`未找到活动${actId}的通行证档位配置`);
+  return tiers.filter(t => Number.isSafeInteger(t.id) && Number.isFinite(t.exp) && t.exp > 0
+    && Array.isArray(t.freeReward) && Array.isArray(t.payReward))
+    .sort((a, b) => a.exp - b.exp);
 }
 
 export function getClaimableXuanwuMissions(config, actId, info) {

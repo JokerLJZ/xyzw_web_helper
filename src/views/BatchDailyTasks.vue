@@ -8306,6 +8306,7 @@ const {
   batchAwakenHeroSkills,
   batchHeroLevelUpgrade,
   batchUpgradeLordTo6000,
+  batchResetHeroAndUpgradeLord,
   batchAdjustEarlyMainLevelFormation,
   batchAdjustMainLevelFormation,
   batchAdjustBeginnerFormation,
@@ -8341,10 +8342,10 @@ const confirmUpgradeLordTo6000 = () => {
   });
   dialog.warning({
     title: "确认升级主公",
-    content: `确定要将所选${selectedNames.length}个账号的主公持续升级至6000级吗？该操作会消耗大量金币和进阶石。账号：${selectedNames.join("、")}`,
+    content: `确定要将所选${selectedNames.length}个账号的主公持续升级至6000级吗？未满6000级的账号会先重置一名最高级英雄至1级0阶（并列优先未上阵，再按编号从小到大），再消耗金币和进阶石。上阵英雄会下阵，不自动恢复阵容。每次执行都可能重置一名英雄。账号：${selectedNames.join("、")}`,
     positiveText: "确认升级",
     negativeText: "取消",
-    onPositiveClick: () => batchUpgradeLordTo6000(),
+    onPositiveClick: () => batchResetHeroAndUpgradeLord(),
   });
 };
 
@@ -8471,6 +8472,7 @@ const getScheduledTaskFunction = (name) => {
     batchEmptyFormation,
     batchUpgradeShoeToy,
     batchUpgradeLordTo6000,
+    batchResetHeroAndUpgradeLord,
     batchCheerShopPurchase,
     batchApexShopExchange,
     batchClaimCollectionRewards,

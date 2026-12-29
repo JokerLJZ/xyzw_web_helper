@@ -173,6 +173,7 @@ export const TASK_GROUPS = [
       "batchReleaseFeudatory",
       "batchPushMainLevelInfo",
       "batchUpgradeLordTo6000",
+      "batchResetHeroAndUpgradeLord",
       "batchUseWarehouseItems",
       "batchExchangeXuanwuPetCookies",
       "batchApexShopExchange",

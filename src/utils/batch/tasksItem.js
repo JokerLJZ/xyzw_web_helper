@@ -12,7 +12,8 @@ import { createPetTasks } from "./tasksPet.js";
 import { createWeeklyRewardMap } from "@/utils/weeklyReward.js";
 import { getJianghuBlackMarketPurchasePlan, JIANGHU_BLACK_MARKET_GOODS } from "@/utils/jianghuBlackMarketWeekly.js";
 import { FishMap, HERO_DICT, LEGION_TECH_NAME } from "@/utils/HeroList";
-import { PEACH_TASKS } from "@/utils/PeachTaskIds";
+import { claimPeachRewards } from "../peachRewards.js";
+import { loadOfficialTaskConfig } from "../officialTaskConfig.js";
 import {
   HELPER_COMMAND_TIMEOUT_MS,
   getErrorMessage,
@@ -2744,8 +2745,37 @@ export function createTasksItem(deps) {
     return { owned, roleInfo };
   };
 
-  /** 小号任务：将所选账号的主公直接升级至6000级。 */
-  const batchUpgradeLordTo6000 = async () => {
+  const recoverLordResources = async (tokenId, tokenName) => {
+    const state = await queryFormationRole(tokenId, tokenName);
+    const { lord, heroes } = state?.role || {};
+    if (!Number.isInteger(Number(lord?.level)) || Number(lord.level) < 1) {
+      throw new Error("主公等级不明，取消重置");
+    }
+    if (Number(lord.level) >= 6000) return state;
+    if (!heroes) throw new Error("未获取到英雄列表");
+    const candidates = Object.entries(heroes)
+      .filter(([, hero]) => Number(hero?.level) > 1)
+      .map(([key, hero]) => ({
+        id: Number(hero.heroId ?? hero.id ?? (Array.isArray(heroes) ? NaN : key)),
+        level: Number(hero.level),
+        slot: hero.battleTeamSlot,
+      }))
+      .sort((a, b) => b.level - a.level ||
+        Number(a.slot >= 0) - Number(b.slot >= 0) || a.id - b.id);
+    const target = candidates[0];
+    if (!target) return state;
+    if (!Number.isInteger(target.id) || target.id <= 0 || target.slot == null ||
+        !Number.isInteger(Number(target.slot))) throw new Error("最高级英雄信息不完整，取消重置");
+    const label = `英雄${target.id}（${target.level}级）`;
+    addLog({ time: new Date().toLocaleTimeString(), type: "info",
+      message: `${tokenName} 准备重置最高级${label}` });
+    const latest = await resetFormationHero(tokenId, tokenName, state, target.id, label);
+    addLog({ time: new Date().toLocaleTimeString(), type: "success",
+      message: `${tokenName} ${label}已重置，当前金币${latest.role.gold}，进阶石${getItemQuantity(latest, 1003)}` });
+    return latest;
+  };
+
+  const runLordUpgrade = async (recover) => {
     if (selectedTokens.value.length === 0) return;
 
     isRunning.value = true;
@@ -2772,6 +2802,7 @@ export function createTasksItem(deps) {
           tokenId,
           tokenName,
           6000,
+          recover ? await recoverLordResources(tokenId, tokenName) : null,
         );
         tokenStatus.value[tokenId] = shouldStop.value
           ? "stopped"
@@ -3118,24 +3149,23 @@ export function createTasksItem(deps) {
     });
   };
 
-  const resetDiaochanForBoss = async (tokenId, tokenName, roleInfo) => {
-    const heroId = 210;
+  const resetFormationHero = async (tokenId, tokenName, roleInfo, heroId, label) => {
     const team = getRoleTeamHeroes(roleInfo);
-    const diaochan = team.find((hero) => hero.heroId === heroId);
-    if (diaochan) {
-      if (team.length === 1) throw new Error("貂蝉是唯一上阵咸将，无法下阵重置");
+    const member = team.find((hero) => hero.heroId === heroId);
+    if (member) {
+      if (team.length === 1) throw new Error(`${label}是唯一上阵咸将，无法下阵重置`);
       if (shouldStop.value) throw new Error("任务已停止");
-      await runFormationCommand(tokenId, tokenName, "hero_gobackbattle", { slot: diaochan.slot }, "貂蝉下阵");
+      await runFormationCommand(tokenId, tokenName, "hero_gobackbattle", { slot: member.slot }, `${label}下阵`);
       roleInfo = await queryFormationRole(tokenId, tokenName);
     }
     const slot = getHeroFromRoleInfo(roleInfo, heroId)?.battleTeamSlot;
-    if (slot == null || !(Number(slot) < 0)) throw new Error("貂蝉下阵未确认");
+    if (slot == null || !(Number(slot) < 0)) throw new Error(`${label}下阵未确认`);
     if (shouldStop.value) throw new Error("任务已停止");
-    await runFormationCommand(tokenId, tokenName, "hero_rebirth", { heroId }, "重置貂蝉等级");
+    await runFormationCommand(tokenId, tokenName, "hero_rebirth", { heroId }, `重置${label}等级`);
     const resetRoleInfo = await queryFormationRole(tokenId, tokenName);
     const resetHero = getHeroFromRoleInfo(resetRoleInfo, heroId);
     if (Number(resetHero?.level) !== 1 || Number(resetHero?.order) !== 0) {
-      throw new Error("貂蝉重置未确认恢复至1级0阶");
+      throw new Error(`${label}重置未确认恢复至1级0阶`);
     }
     return resetRoleInfo;
   };
@@ -3413,7 +3443,7 @@ export function createTasksItem(deps) {
 
             try {
               if (diaochanBoss && Number(getHeroFromRoleInfo(roleInfo, heroId)?.level) > group.targetLevel) {
-                roleInfo = await resetDiaochanForBoss(tokenId, tokenName, roleInfo);
+                roleInfo = await resetFormationHero(tokenId, tokenName, roleInfo, 210, "貂蝉");
               }
               const result = await upgradeSingleHero(
                 tokenId,
@@ -3823,151 +3853,24 @@ export function createTasksItem(deps) {
         await ensureConnection(tokenId, 2, owned => { if (typeof owned === "boolean") ownsSlot = owned; });
 
 
-        const res = await tokenStore.sendMessageWithPromise(
-          tokenId,
-          "legion_getpayloadtask",
-          {},
-          5000
-        );
-
-        const payloadTask = res?.payloadTask || res?.data?.payloadTask;
-
-        if (payloadTask && payloadTask.taskMap) {
-          const taskMap = payloadTask.taskMap;
-          const tasks = [];
-          Object.values(taskMap).forEach((item) => {
-            const availableTasks = PEACH_TASKS.filter(
-              (t) =>
-                t.type === item.typ &&
-                item.progress >= t.target &&
-                item.claimedProgress < t.target,
-            );
-            tasks.push(...availableTasks);
-          });
-
-          let claimedCount = 0;
-
-          addLog({
-            time: new Date().toLocaleTimeString(),
-            message: `${token.name} 获取到 ${tasks.length} 个任务奖励`,
-            type: "info",
-          });
-
-          for (const task of tasks) {
-            if (shouldStop.value) break;
-            // status not reliable or not present, try claim all
-            try {
-              const claimRes = await tokenStore.sendMessageWithPromise(
-                tokenId,
-                "legion_claimpayloadtask",
-                { taskId: task.id },
-                5000
-              );
-              const ok = claimRes && claimRes.payloadTask;
-              if (ok) {
-                claimedCount++;
-                addLog({
-                  time: new Date().toLocaleTimeString(),
-                  message: `${token.name} 领取${task.desc}任务奖励成功`,
-                  type: "success",
-                });
-              }
-
-            } catch (err) {
-              // ignore
-            }
-            await new Promise((r) => setTimeout(r, delayConfig.action));
-          }
-
-          // Check and claim point rewards (Moved out of loop to ensure execution)
-          try {
-            const progressMapres = await tokenStore.sendMessageWithPromise(
-              tokenId,
-              "legion_getpayloadtask",
-              {},
-              5000
-            );
-            
-            if (progressMapres && progressMapres.payloadTask) {
-                const legionPoint = progressMapres.payloadTask.legionPoint || 0;
-                const selfPoint = progressMapres.payloadTask.selfPoint || 0;
-                // progressMap key might be string or number, handle both safely
-                const progressMap = progressMapres.payloadTask.progressMap || {};
-                const taskGroupprogressMap = progressMap[1] || progressMap["1"] || 0;
-                const selfPointprogressMap = progressMap[2] || progressMap["2"] || 0;
-
-                // Club Rewards - Claim all if progress is greater than claimed progress
-                if (legionPoint > taskGroupprogressMap) {
-                  try {
-                    await tokenStore.sendMessageWithPromise(
-                      tokenId,
-                      "legion_claimpayloadtaskprogress",
-                      { taskGroup: 1 },
-                      5000
-                    );
-                    addLog({
-                      time: new Date().toLocaleTimeString(),
-                      message: `${token.name} 领取俱乐部任务奖励 (当前积分: ${legionPoint})`,
-                      type: "success",
-                    });
-                    await new Promise((r) => setTimeout(r, 1000));
-                  } catch (e) {
-                    addLog({
-                      time: new Date().toLocaleTimeString(),
-                      message: `${token.name} 领取俱乐部任务奖励失败: ${e.message}`,
-                      type: "error",
-                    });
-                  }
-                }
-
-                // Personal Rewards - Claim all if progress is greater than claimed progress
-                if (selfPoint > selfPointprogressMap) {
-                  try {
-                    await tokenStore.sendMessageWithPromise(
-                      tokenId,
-                      "legion_claimpayloadtaskprogress",
-                      { taskGroup: 2 },
-                      5000
-                    );
-                    addLog({
-                      time: new Date().toLocaleTimeString(),
-                      message: `${token.name} 领取个人任务奖励 (当前积分: ${selfPoint})`,
-                      type: "success",
-                    });
-                    await new Promise((r) => setTimeout(r, 1000));
-                  } catch (e) {
-                    addLog({
-                      time: new Date().toLocaleTimeString(),
-                      message: `${token.name} 领取个人任务奖励失败: ${e.message}`,
-                      type: "error",
-                    });
-                  }
-                }
-            }
-          } catch (err) {
-             console.error("领取蟠桃园积分奖励异常:", err);
-             addLog({
-               time: new Date().toLocaleTimeString(),
-               message: `${token.name} 领取积分奖励异常: ${err.message}`,
-               type: "error",
-             });
-          }
-
-          if (claimedCount === 0) {
+        const send = (cmd, params) =>
+          tokenStore.sendMessageWithPromise(tokenId, cmd, params, 10000);
+        await claimPeachRewards({
+          send,
+          role: () => send("role_getroleinfo", {}),
+          load: (version) => loadOfficialTaskConfig(version),
+          stopped: () => shouldStop.value,
+          wait: () =>
+            new Promise((resolve) =>
+              setTimeout(resolve, Math.max(1000, delayConfig.action ?? 0)),
+            ),
+          log: (text) =>
             addLog({
               time: new Date().toLocaleTimeString(),
-              message: `${token.name} 没有可领取的任务奖励`,
+              message: `${token.name} ${text}`,
               type: "info",
-            });
-          }
-
-        } else {
-          addLog({
-            time: new Date().toLocaleTimeString(),
-            message: `${token.name} 未获取到任务奖励列表`,
-            type: "warning",
-          });
-        }
+            }),
+        });
 
         tokenStatus.value[tokenId] = "completed";
         addLog({
@@ -3976,8 +3879,7 @@ export function createTasksItem(deps) {
           type: "success",
         });
       } catch (error) {
-        console.error(error);
-        tokenStatus.value[tokenId] = "failed";
+        tokenStatus.value[tokenId] = shouldStop.value ? "stopped" : "failed";
         addLog({
           time: new Date().toLocaleTimeString(),
           message: `${token.name} 领取蟠桃园任务奖励失败: ${error.message}`,
@@ -6903,7 +6805,8 @@ export function createTasksItem(deps) {
     batchAutoStarBook,
     batchAwakenHeroSkills,
     batchHeroLevelUpgrade,
-    batchUpgradeLordTo6000,
+    batchResetHeroAndUpgradeLord: () => runLordUpgrade(true),
+    batchUpgradeLordTo6000: () => runLordUpgrade(false),
     batchAdjustEarlyMainLevelFormation,
     batchAdjustMainLevelFormation,
     batchAdjustBeginnerFormation,
