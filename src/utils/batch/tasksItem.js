@@ -2907,8 +2907,37 @@ export function createTasksItem(deps) {
     return { owned, roleInfo };
   };
 
-  /** 小号任务：将所选账号的主公直接升级至6000级。 */
-  const batchUpgradeLordTo6000 = async () => {
+  const recoverLordResources = async (tokenId, tokenName) => {
+    const state = await queryFormationRole(tokenId, tokenName);
+    const { lord, heroes } = state?.role || {};
+    if (!Number.isInteger(Number(lord?.level)) || Number(lord.level) < 1) {
+      throw new Error("主公等级不明，取消重置");
+    }
+    if (Number(lord.level) >= 6000) return state;
+    if (!heroes) throw new Error("未获取到英雄列表");
+    const candidates = Object.entries(heroes)
+      .filter(([, hero]) => Number(hero?.level) > 1)
+      .map(([key, hero]) => ({
+        id: Number(hero.heroId ?? hero.id ?? (Array.isArray(heroes) ? NaN : key)),
+        level: Number(hero.level),
+        slot: hero.battleTeamSlot,
+      }))
+      .sort((a, b) => b.level - a.level ||
+        Number(a.slot >= 0) - Number(b.slot >= 0) || a.id - b.id);
+    const target = candidates[0];
+    if (!target) return state;
+    if (!Number.isInteger(target.id) || target.id <= 0 || target.slot == null ||
+        !Number.isInteger(Number(target.slot))) throw new Error("最高级英雄信息不完整，取消重置");
+    const label = `英雄${target.id}（${target.level}级）`;
+    addLog({ time: new Date().toLocaleTimeString(), type: "info",
+      message: `${tokenName} 准备重置最高级${label}` });
+    const latest = await resetFormationHero(tokenId, tokenName, state, target.id, label);
+    addLog({ time: new Date().toLocaleTimeString(), type: "success",
+      message: `${tokenName} ${label}已重置，当前金币${latest.role.gold}，进阶石${getItemQuantity(latest, 1003)}` });
+    return latest;
+  };
+
+  const runLordUpgrade = async (recover) => {
     if (selectedTokens.value.length === 0) return;
 
     isRunning.value = true;
@@ -2935,6 +2964,7 @@ export function createTasksItem(deps) {
           tokenId,
           tokenName,
           6000,
+          recover ? await recoverLordResources(tokenId, tokenName) : null,
         );
         tokenStatus.value[tokenId] = shouldStop.value
           ? "stopped"
@@ -3281,24 +3311,23 @@ export function createTasksItem(deps) {
     });
   };
 
-  const resetDiaochanForBoss = async (tokenId, tokenName, roleInfo) => {
-    const heroId = 210;
+  const resetFormationHero = async (tokenId, tokenName, roleInfo, heroId, label) => {
     const team = getRoleTeamHeroes(roleInfo);
-    const diaochan = team.find((hero) => hero.heroId === heroId);
-    if (diaochan) {
-      if (team.length === 1) throw new Error("貂蝉是唯一上阵咸将，无法下阵重置");
+    const member = team.find((hero) => hero.heroId === heroId);
+    if (member) {
+      if (team.length === 1) throw new Error(`${label}是唯一上阵咸将，无法下阵重置`);
       if (shouldStop.value) throw new Error("任务已停止");
-      await runFormationCommand(tokenId, tokenName, "hero_gobackbattle", { slot: diaochan.slot }, "貂蝉下阵");
+      await runFormationCommand(tokenId, tokenName, "hero_gobackbattle", { slot: member.slot }, `${label}下阵`);
       roleInfo = await queryFormationRole(tokenId, tokenName);
     }
     const slot = getHeroFromRoleInfo(roleInfo, heroId)?.battleTeamSlot;
-    if (slot == null || !(Number(slot) < 0)) throw new Error("貂蝉下阵未确认");
+    if (slot == null || !(Number(slot) < 0)) throw new Error(`${label}下阵未确认`);
     if (shouldStop.value) throw new Error("任务已停止");
-    await runFormationCommand(tokenId, tokenName, "hero_rebirth", { heroId }, "重置貂蝉等级");
+    await runFormationCommand(tokenId, tokenName, "hero_rebirth", { heroId }, `重置${label}等级`);
     const resetRoleInfo = await queryFormationRole(tokenId, tokenName);
     const resetHero = getHeroFromRoleInfo(resetRoleInfo, heroId);
     if (Number(resetHero?.level) !== 1 || Number(resetHero?.order) !== 0) {
-      throw new Error("貂蝉重置未确认恢复至1级0阶");
+      throw new Error(`${label}重置未确认恢复至1级0阶`);
     }
     return resetRoleInfo;
   };
@@ -3576,7 +3605,7 @@ export function createTasksItem(deps) {
 
             try {
               if (diaochanBoss && Number(getHeroFromRoleInfo(roleInfo, heroId)?.level) > group.targetLevel) {
-                roleInfo = await resetDiaochanForBoss(tokenId, tokenName, roleInfo);
+                roleInfo = await resetFormationHero(tokenId, tokenName, roleInfo, 210, "貂蝉");
               }
               const result = await upgradeSingleHero(
                 tokenId,
@@ -6938,7 +6967,8 @@ export function createTasksItem(deps) {
     batchAutoStarBook,
     batchAwakenHeroSkills,
     batchHeroLevelUpgrade,
-    batchUpgradeLordTo6000,
+    batchResetHeroAndUpgradeLord: () => runLordUpgrade(true),
+    batchUpgradeLordTo6000: () => runLordUpgrade(false),
     batchAdjustEarlyMainLevelFormation,
     batchAdjustMainLevelFormation,
     batchAdjustBeginnerFormation,

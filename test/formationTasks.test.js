@@ -232,3 +232,50 @@ test("貂蝉下阵未确认时停止本账号，保留原阵容", async () => im
   assert.equal(f.deps.tokenStatus.value.a, "failed");
   assert.ok(f.logs.some(log => log.message.includes("貂蝉下阵未确认")));
 }));
+
+test("主公升级先下阵重置一次，按回收后的库存进阶升级", async () => immediateTimers(async () => {
+  const f = fixture(false);
+  f.role.lord = { level: 5500, order: 18 };
+  const send = f.deps.tokenStore.sendMessageWithPromise;
+  f.deps.tokenStore.sendMessageWithPromise = async (id, cmd, params) => {
+    if (cmd.startsWith("hero_lord")) {
+      f.commands.push({ cmd, params });
+      if (cmd === "hero_lordupgradeorder") f.role.lord.order++;
+      else f.role.lord.level += params.upgradeNum;
+      return {};
+    }
+    const result = await send(id, cmd, params);
+    if (cmd === "hero_rebirth") {
+      f.role.gold = 1e14;
+      f.role.items[1003] = { quantity: 1e7 };
+    }
+    return result;
+  };
+  await f.tasks.batchResetHeroAndUpgradeLord();
+  assert.deepEqual(f.commands.slice(0, 2), [
+    { cmd: "hero_gobackbattle", params: { slot: 0 } },
+    { cmd: "hero_rebirth", params: { heroId: 107 } },
+  ]);
+  assert.equal(f.commands[2]?.cmd, "hero_lordupgradeorder");
+  assert.equal(f.role.lord.level, 6000);
+  assert.equal(f.commands.filter(c => c.cmd === "hero_rebirth").length, 1);
+}));
+
+test("并列最高优先未上阵，资源不足不重置第二人", async () => immediateTimers(async () => {
+  const f = fixture(false);
+  f.role.lord.level = 5999;
+  f.role.heroes[101].level = 6000;
+  await f.tasks.batchResetHeroAndUpgradeLord();
+  assert.deepEqual(f.commands, [{ cmd: "hero_rebirth", params: { heroId: 101 } }]);
+}));
+
+test("主公已达标、旧计划和唯一上阵英雄均不重置", async () => immediateTimers(async () => {
+  const f = fixture(false);
+  await f.tasks.batchResetHeroAndUpgradeLord();
+  f.role.lord.level = 5999;
+  await f.tasks.batchUpgradeLordTo6000();
+  f.role.heroes = { 107: f.role.heroes[107] };
+  await f.tasks.batchResetHeroAndUpgradeLord();
+  assert.deepEqual(f.commands, []);
+  assert.ok(f.logs.some(log => log.message.includes("唯一上阵")));
+}));
