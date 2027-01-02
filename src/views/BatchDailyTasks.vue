@@ -779,6 +779,7 @@
                 <n-button
                   v-for="(task, kind) in socialTasks"
                   :key="kind"
+                  :type="kind === 'removeAll' ? 'error' : 'default'"
                   size="small"
                   :disabled="isRunning || selectedTokens.length < task.min || (kind === 'gold' && selectedTokens.length !== 1)"
                   :title="kind === 'gold' ? '请只选择一个主号。' + task.description : task.description"

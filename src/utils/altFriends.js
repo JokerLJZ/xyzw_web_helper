@@ -48,6 +48,28 @@ export async function cleanFriends({ send, now, log }, lowPower, protectedIds = 
   return current;
 }
 
+export async function removeAllFriends({ send, role, log }) {
+  const friends = await readFriends(send);
+  friends.delete(role.roleId);
+  const friendIdList = [...friends.keys()];
+  if (!friendIdList.length) {
+    log("没有可删除的好友");
+    return;
+  }
+
+  // 只提交本次读取的名单。回包丢失时同样查名单，不重发删除。
+  try {
+    await send("friend_batchremove", { friendIdList });
+  } catch (error) {
+    log(`批量删除未确认，正在复查：${error.message}`, "warning");
+  }
+  const current = await readFriends(send);
+  current.delete(role.roleId);
+  const remaining = friendIdList.filter((id) => current.has(id)).length;
+  log(`已确认删除 ${friendIdList.length - remaining} 名好友`);
+  if (current.size) throw new Error(`仍有 ${current.size} 名好友，已停止删除，请检查名单`);
+}
+
 // 每对只按选择顺序向后申请。反向已有申请时直接通过，不接收组外申请。
 export async function connectFriends({ send, log, role }, group) {
   const friends = await readFriends(send);

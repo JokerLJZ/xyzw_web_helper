@@ -1,10 +1,15 @@
-import { cleanFriends, connectFriends, readFriends } from "../altFriends.js";
+import { cleanFriends, connectFriends, readFriends, removeAllFriends } from "../altFriends.js";
 import { collectBottles, prepareBottles, restoreBottles } from "../altBottles.js";
 import { extractRolePatch } from "../roleSnapshot.js";
 import { loadSignupCheerConfig } from "./tasksSignupCheer.js";
 import { createFormationRequestGate } from "./formationRequestGate.js";
 
 export const socialTasks = {
+  mutualOnly: {
+    title: "选中账号全部互加好友",
+    min: 2,
+    description: "仅在选中的账号之间两两互加，自动通过组内申请。保留全部已有好友，不处理组外申请。",
+  },
   mutual: {
     title: "清理 7 天未活跃好友并互加",
     min: 2,
@@ -28,6 +33,11 @@ export const socialTasks = {
     min: 1,
     description:
       "删除战力严格低于 90 亿的所有好友，包括本次选中的其他账号。战力数据缺失或等于 90 亿时保留。删除无法撤销。",
+  },
+  removeAll: {
+    title: "删除全部好友",
+    min: 1,
+    description: "将删除所选账号的全部好友，包括在线好友和其他选中账号，不限战力或离线时长。删除无法撤销。",
   },
 };
 
@@ -147,7 +157,9 @@ export function createAltSocialTasks(deps, dialog) {
     shouldStop.value = false;
     for (const { id } of accounts) tokenStatus.value[id] = "waiting";
     try {
-      if (kind === "power") {
+      if (kind === "removeAll") {
+        await phase(removeAllFriends);
+      } else if (kind === "power") {
         await phase((ctx) => cleanFriends(ctx, true));
       } else if (kind === "gold") {
         await phase(async (ctx) => {
@@ -159,7 +171,10 @@ export function createAltSocialTasks(deps, dialog) {
         // 先确定整组的真实角色 ID，不能用 token ID 代替；每次只占一个连接槽。
         const targets = new Set();
         await phase(async (ctx, account) => {
-          if (kind === "silver") {
+          if (kind === "mutualOnly") {
+            account.friends = await readFriends(ctx.send);
+            account.pending = await readFriends(ctx.send, "friend_applylist");
+          } else if (kind === "silver") {
             account.config = await configFor(ctx.send);
             await prepareBottles(ctx, false);
             const { bottle } = await ctx.send("hall_getinfo");
@@ -182,6 +197,8 @@ export function createAltSocialTasks(deps, dialog) {
             account.friends = await cleanFriends(ctx, false, ids);
             account.pending = await readFriends(ctx.send, "friend_applylist");
           });
+        }
+        if (kind === "mutual" || kind === "mutualOnly") {
           const group = accounts.filter((account) => !failed.has(account.id));
           await phase((ctx) => connectFriends(ctx, group));
         } else {
@@ -240,7 +257,8 @@ export function createAltSocialTasks(deps, dialog) {
     dialog.warning({
       title: task.title,
       content: `对 ${accounts.length} 个账号（${accounts.map((a) => a.name).join("、")}）执行。${task.description}`,
-      positiveText: "确认执行",
+      positiveText: kind === "removeAll" ? "确认删除全部好友" : "确认执行",
+      positiveButtonProps: kind === "removeAll" ? { type: "error" } : undefined,
       negativeText: "取消",
       maskClosable: false,
       onPositiveClick: () => {

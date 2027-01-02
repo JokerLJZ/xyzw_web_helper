@@ -91,6 +91,12 @@ function fixture(ids = [1]) {
             friends[friendId][id] = { roleId: id };
             delete pending[id][friendId];
             break;
+          case "friend_batchremove":
+            for (const target of params.friendIdList) {
+              delete friends[id][target];
+              if (friends[target]) delete friends[target][id];
+            }
+            break;
           case "friend_remove":
             delete friends[id][friendId];
             break;
@@ -157,6 +163,9 @@ function fixture(ids = [1]) {
   return {
     deps,
     ask,
+    get dialog() {
+      return dialog;
+    },
     run,
     roles,
     friends,
@@ -191,6 +200,114 @@ test("离线满七天、在线保护、最近登录、未知和 90 亿边界", (
   ]) {
     assert.equal(shouldRemoveFriend({ power }, true), expected);
   }
+});
+
+test("删除全部好友须明确确认，互加至少选择两个不同账号", () => {
+  const f = fixture([1, 2]);
+  f.deps.selectedTokens.value = [1, 1];
+  f.ask("mutualOnly");
+  assert.equal(f.warnings.length, 1);
+  assert.equal(f.dialog, undefined);
+  f.ask("removeAll");
+  assert.equal(f.dialog.positiveText, "确认删除全部好友");
+  assert.match(f.dialog.content, /1 个账号（号1）.*无法撤销/);
+  assert.equal(f.dialog.maskClosable, false);
+  assert.deepEqual(f.calls, []);
+});
+
+test("删除全部好友逐号读取，包含组内、在线及高战力好友，排除自己和已解除的关系", async () => {
+  const f = fixture([1, 2, 3]);
+  f.deps.selectedTokens.value = [1, 2];
+  f.friends[1][1] = { roleId: 1 };
+  f.friends[1][8] = { roleId: 8, isOnline: true, power: 20_000_000_000 };
+  f.friends[2][9] = { roleId: 9 };
+  f.pending[1][7] = { roleId: 7 };
+  assert.match(await f.run("removeAll"), /已完成/);
+  assert.deepEqual(f.sent("friend_batchremove"), [
+    [1, { friendIdList: [2, 3, 8] }],
+    [2, { friendIdList: [3, 9] }],
+  ]);
+  assert.deepEqual(f.sent("friend_list").map(([id]) => id), [1, 1, 2, 2]);
+  assert.deepEqual(Object.keys(f.pending[1]), ["7"]);
+  assert.ok(f.calls.every(([id]) => id !== 3));
+});
+
+test("空名单不发删除，删除超时后复查已清空不重复提交", async () => {
+  const f = fixture([1, 2]);
+  f.deps.after = (_, cmd) => {
+    if (cmd === "friend_batchremove") throw Error("超时");
+  };
+  assert.match(await f.run("removeAll"), /已完成/);
+  assert.deepEqual(f.sent("friend_batchremove"), [[1, { friendIdList: [2] }]]);
+  assert.equal(f.sent("friend_list").length, 3);
+});
+
+test("删除后仍有好友或新增好友时报未完成，不追删", async () => {
+  const f = fixture();
+  f.friends[1] = { 8: { roleId: 8 }, 9: { roleId: 9 } };
+  f.deps.before = (_, cmd) => {
+    if (cmd === "friend_batchremove") {
+      delete f.friends[1][8];
+      f.friends[1][10] = { roleId: 10 };
+      return { friendList: {} };
+    }
+  };
+  assert.match(await f.run("removeAll"), /未完成/);
+  assert.deepEqual(f.sent("friend_batchremove"), [[1, { friendIdList: [8, 9] }]]);
+  assert.equal(f.sent("friend_remove").length, 0);
+  assert.ok(f.logs.some((row) => row.includes("仍有 2 名好友")));
+});
+
+test("名单异常不删除，停止后不再向其他账号发请求", async () => {
+  const f = fixture([1, 2, 3]);
+  f.friends[1][9] = {};
+  f.deps.after = (_, cmd) => {
+    if (cmd === "friend_batchremove") f.deps.shouldStop.value = true;
+  };
+  assert.match(await f.run("removeAll"), /已停止/);
+  assert.equal(f.deps.tokenStatus.value[1], "failed");
+  assert.deepEqual(f.sent("friend_batchremove"), [[2, { friendIdList: [1, 3] }]]);
+  assert.ok(f.calls.every(([id]) => id !== 3));
+});
+
+test("只互加覆盖所有选中配对，保留离线好友，不重复申请或通过组外申请", async () => {
+  const f = fixture([1, 2, 3, 4]);
+  f.friends[1] = { 2: { roleId: 2 }, 8: { roleId: 8, lastOnline: old, power: 0 } };
+  f.friends[2] = { 1: { roleId: 1 } };
+  f.friends[3] = {};
+  f.friends[4] = {};
+  f.pending[1] = { 3: { roleId: 3 }, 9: { roleId: 9 } };
+  f.pending[4] = { 2: { roleId: 2 } };
+  assert.match(await f.run("mutualOnly"), /已完成/);
+  assert.equal(f.sent("friend_remove").length, 0);
+  assert.equal(f.sent("friend_batchremove").length, 0);
+  assert.deepEqual(f.sent("friend_apply"), [
+    [1, { friendId: 4 }],
+    [2, { friendId: 3 }],
+    [3, { friendId: 4 }],
+  ]);
+  assert.equal(f.sent("friend_agree").length, 5);
+  for (const id of [1, 2, 3, 4]) {
+    for (const peer of [1, 2, 3, 4]) {
+      if (id !== peer) assert.ok(f.friends[id][peer]);
+    }
+  }
+  assert.ok(f.friends[1][8]);
+  assert.ok(f.pending[1][9]);
+});
+
+test("只互加遇到重复角色会在申请前停止，未确认成功的配对报告失败", async () => {
+  const f = fixture([1, 2]);
+  f.roles[2].roleId = 1;
+  assert.match(await f.run("mutualOnly"), /未完成/);
+  assert.ok(f.logs.some((row) => row.includes("角色重复")));
+  assert.equal(f.sent("friend_apply").length, 0);
+  const g = fixture([1, 2]);
+  g.friends[1] = {};
+  g.friends[2] = {};
+  g.deps.before = (_, cmd) => (cmd === "friend_agree" ? {} : undefined);
+  assert.match(await g.run("mutualOnly"), /未完成/);
+  assert.ok(g.logs.some((row) => row.includes("未确认互为好友")));
 });
 
 test("先清理再按角色成对互加，保护已有好友、处理反向申请，忽略组外申请", async () => {

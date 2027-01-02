@@ -37,6 +37,7 @@ test("好友和盐罐任务的注册参数及协议响应匹配（无序号兼�
   for (const [cmd, response, params] of [
     ["friend_list", "friend_resp", {}],
     ["friend_remove", "friend_resp", { friendId: 2 }],
+    ["friend_batchremove", "friend_resp", { friendIdList: [2, 3] }],
     ["friend_applylist", "friend_applylistresp", {}],
     ["friend_agree", "friend_applylistresp", { friendId: 2 }],
     ["friend_apply", "friend_applyresp", { friendId: 2 }],
