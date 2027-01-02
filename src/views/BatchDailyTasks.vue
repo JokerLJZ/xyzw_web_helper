@@ -775,6 +775,18 @@
                 <n-button size="small" :disabled="isRunning || selectedTokens.length === 0" @click="batchUnlockStudySkins" title="按当前条件解锁已达标的大冲关皮肤，不切换装扮">一键解锁大冲关皮肤</n-button>
                 <n-button size="small" :disabled="isRunning || selectedTokens.length === 0" @click="batchDeleteLordReports" title="只删除咸主战报，保留未领取附件">一键删除咸主战报</n-button>
               </n-space>
+              <n-space style="margin-bottom: 12px">
+                <n-button
+                  v-for="(task, kind) in socialTasks"
+                  :key="kind"
+                  size="small"
+                  :disabled="isRunning || selectedTokens.length < task.min || (kind === 'gold' && selectedTokens.length !== 1)"
+                  :title="kind === 'gold' ? '请只选择一个主号。' + task.description : task.description"
+                  @click="runAltSocial(kind)"
+                >
+                  {{ task.title }}
+                </n-button>
+              </n-space>
               <n-space>
                 <n-button size="small" @click="batchAltMergeAndEquipPets" :disabled="isRunning || selectedTokens.length === 0" title="按合成最高品质设置开蛋合成，可配对的未锁定佩戴宠物会卸下参与；随后图鉴激活领奖并佩戴优先宠物">自动合成并佩戴宠物(小号专用)</n-button>
                 <n-button size="small" :disabled="isRunning || selectedTokens.length === 0" @click="batchPhotoWhiteJade" title="先将勿忘我换为满天星，优先兑换白玉，剩余满天星再尽量兑换灵贝">闲来入镜兑换白玉</n-button>
@@ -3939,6 +3951,7 @@ import { getCurrentActivityWeek as currentActivityWeek } from "@/utils/activityW
 import { getClubOptions, getClubTokenIds } from "@/utils/tokenClubInfo.js";
 import { APEX_SHOP_OPTIONS } from '@/utils/apexShop.js';
 import { ALT_REFINE_ATTRIBUTES, ALT_REFINE_COLORS } from "@/utils/altRefinePolicy.js";
+import { createAltSocialTasks, socialTasks } from "@/utils/batch/tasksAltSocial.js";
 import { createTasksAltUtilities } from "@/utils/batch/tasksAltUtilities.js";
 import SaltBattleSettings from "@/components/SaltBattleSettings.vue";
 import { createTasksSaltBattle } from "@/utils/batch/tasksSaltBattle.js";
@@ -7899,11 +7912,12 @@ const clearLogs = () => {
 const waitForConnection = async (
   tokenId,
   timeout = batchSettings.connectionTimeout,
+  restoringBottles = false,
 ) => {
   const start = Date.now();
   while (Date.now() - start < timeout) {
     const status = tokenStore.getWebSocketStatus(tokenId);
-    if (shouldStop.value) {
+    if (!restoringBottles && shouldStop.value) {
       const error = new Error("批量任务已停止，取消等待连接");
       error.interrupted = true;
       throw error;
@@ -7974,12 +7988,12 @@ const endScheduledTokenSession = (tokenId, tokenName) => {
   }
 };
 
-const waitForConnectionSlot = async () => {
+const waitForConnectionSlot = async (restoringBottles = false) => {
   while (connectionQueue.active >= batchSettings.maxActive) {
-    if (shouldStop.value) break;
+    if (!restoringBottles && shouldStop.value) break;
     await new Promise((r) => setTimeout(r, 1000));
   }
-  if (shouldStop.value) {
+  if (!restoringBottles && shouldStop.value) {
     const error = new Error("批量任务已停止，取消等待连接槽位");
     error.interrupted = true;
     throw error;
@@ -8014,7 +8028,7 @@ const ensureConnection = async (tokenId, maxRetries = 2, onSlotChange = null, op
 
   if (!connected) {
     // 等待连接槽位，限制并发连接数
-    await waitForConnectionSlot();
+    await waitForConnectionSlot(options.restoringBottles);
     acquiredSlot = true;
     onSlotChange?.(true);
 
@@ -8034,10 +8048,10 @@ const ensureConnection = async (tokenId, maxRetries = 2, onSlotChange = null, op
       tokenId,
       getToken: (id) => tokens.value.find((token) => token.id === id),
       tokenStore,
-      waitForConnection,
+      waitForConnection: id => waitForConnection(id, undefined, options.restoringBottles),
       maxRetries,
       reconnectDelay: batchSettings.reconnectDelay,
-      shouldStop: () => shouldStop.value,
+      shouldStop: () => !options.restoringBottles && shouldStop.value,
       log: (text, type) => addLog({ time: new Date().toLocaleTimeString(), message: `${latestToken.name || tokenId} ${text}`, type }),
     });
   }
@@ -8224,6 +8238,7 @@ const createTaskDeps = () => ({
 });
 
 // 初始化任务模块
+const runAltSocial = createAltSocialTasks(createTaskDeps(), dialog);
 const { batchClaimClubEventRewards, batchCleanupSystemMail, batchUnlockStudySkins, batchDeleteLordReports } = createTasksAltUtilities({ ...createTaskDeps(), isScheduledSession: isScheduledTokenSession });
 const tasksHangUp = createTasksHangUp(createTaskDeps());
 const {
