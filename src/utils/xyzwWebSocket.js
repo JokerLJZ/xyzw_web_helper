@@ -237,6 +237,7 @@ export function registerDefaultCommands(reg) {
     .register("legion_getinfo")
     .register("legion_applyjoin")
     .register("trump_upgrade")
+    .register("trump_transsave")
     .register("equipment_batchupgradelevel", { heroId: 107 })
     .register("legion_signin")
     .register("legion_getwarrank")
@@ -1399,6 +1400,7 @@ export class XyzwWebSocketClient {
       legion_signinresp: "legion_signin",
       legion_applyjoinresp: "legion_applyjoin",
       trump_upgraderesp: "trump_upgrade",
+      trump_transsaveresp: "trump_transsave",
       equipment_batchupgradelevelresp: "equipment_batchupgradelevel",
       fight_startbossresp: "fight_startboss",
       fight_startlegionbossresp: "fight_startlegionboss",
@@ -1553,6 +1555,7 @@ export class XyzwWebSocketClient {
         "hall_buyenergy",
         "role_asyncclaimreward",
         "book_claimskinpoint",
+        "trump_transsave",
         "system_mysharecallback",
         "task_claimdailypoint",
         "task_checkdailytask",

@@ -677,6 +677,9 @@
                 >
                   批量升级武将
                 </n-button>
+                <n-button size="small" @click="openDefaultLineup" :disabled="isRunning || selectedTokens.length === 0">
+                  默认阵容
+                </n-button>
                 <n-button
                   size="small"
                   @click="batchAutoStarBook"
@@ -1046,6 +1049,7 @@
     </div>
 
     <!-- Settings Modal -->
+    <DefaultLineupDialog ref="lineupDialog" :preview="lineupBatch.preview" :submit="lineupBatch.submit" />
     <RechargeExchangeDialog v-model:show="rechargeExchangeOpen" :preset="true" :previews="rechargeExchangePreviews" @execute="batchRechargeExchange" />
     <RechargeExchangeDialog v-model:show="blessingShopOpen" preset title="赐福活动商店兑换" :previews="blessingShopPreviews" @execute="batchBlessingShopExchange" />
     <RechargeExchangeDialog v-model:show="photoExchangeOpen" preset title="闲来入镜商店兑换" :previews="photoExchangePreviews" @execute="batchPhotoExchange" />
@@ -3958,6 +3962,8 @@ import SaltBattleSettings from "@/components/SaltBattleSettings.vue";
 import { createTasksSaltBattle } from "@/utils/batch/tasksSaltBattle.js";
 import { DEFAULT_SALT_BATTLE_SETTINGS } from "@/utils/saltWarRunner.js";
 import { connectWithTokenRefresh } from "@/utils/batch/connectWithTokenRefresh.js";
+import DefaultLineupDialog from "@/components/DefaultLineupDialog.vue";
+import { createDefaultLineupBatch } from "@/utils/defaultLineup/batch.js";
 import RechargeExchangeDialog from "@/components/RechargeExchangeDialog.vue";
 import { createTasksRecharge } from "@/utils/batch/tasksRecharge.js";
 import { loadBlessingShopCatalog, exchangeBlessingItems } from "@/utils/blessingShop.js";
@@ -6053,7 +6059,7 @@ const healthCheck = () => {
   }
 
   // Add a safety mechanism to prevent isRunning from being stuck
-  if (isRunning.value) {
+  if (isRunning.value && !lineupBatch.active) {
     const now = Date.now();
     const tenMinutesAgo = now - 10 * 60 * 1000; // 10 minutes ago
     if (lastTaskExecution && lastTaskExecution < tenMinutesAgo) {
@@ -6257,6 +6263,7 @@ onMounted(() => {
 
 // Cleanup countdown interval on unmount
 onBeforeUnmount(() => {
+  if (lineupBatch.active) shouldStop.value = true;
   document.removeEventListener("visibilitychange", handleVisibilityLogScroll);
 
   if (countdownInterval) {
@@ -8023,9 +8030,11 @@ const ensureConnection = async (tokenId, maxRetries = 2, onSlotChange = null, op
   }
 
   let acquiredSlot = false;
+  const scope = options.roleScope;
   try {
   const status = tokenStore.getWebSocketStatus(tokenId);
   let connected = status === "connected";
+  if (connected && scope) scope.release = tokenStore.borrowRoleSession(tokenId, scope.owner);
 
   if (!connected) {
     // 等待连接槽位，限制并发连接数
@@ -8047,6 +8056,8 @@ const ensureConnection = async (tokenId, maxRetries = 2, onSlotChange = null, op
     await options.beforeConnect?.();
     connected = await connectWithTokenRefresh({
       tokenId,
+      getSessionToken: options.getSessionToken,
+      sessionOwner: scope?.owner,
       getToken: (id) => tokens.value.find((token) => token.id === id),
       tokenStore,
       waitForConnection: id => waitForConnection(id, undefined, options.restoringBottles),
@@ -8059,6 +8070,8 @@ const ensureConnection = async (tokenId, maxRetries = 2, onSlotChange = null, op
 
   // Reused connections also pass the task's startup gate before initialization.
   await options.beforeConnect?.();
+  if (scope && tokenStore.getWebSocketStatus(tokenId, scope.owner) !== "connected")
+    throw Error("账号连接已切换，请重新预览");
   // 连接成功，槽位保持占用，直到任务完成后手动释放
 
   // Initialize Game Data (Critical for Battle Version and Session)
@@ -8104,7 +8117,7 @@ const ensureConnection = async (tokenId, maxRetries = 2, onSlotChange = null, op
   } catch (error) {
     if (acquiredSlot) {
       try {
-        if (tokenStore.closeWebSocketConnectionAsync) await tokenStore.closeWebSocketConnectionAsync(tokenId);
+        if (tokenStore.closeWebSocketConnectionAsync) await tokenStore.closeWebSocketConnectionAsync(tokenId, true, scope?.owner);
         else tokenStore.closeWebSocketConnection(tokenId);
       }
       finally {
@@ -8266,6 +8279,12 @@ const {
   batchMergeItems,
 } = tasksTower;
 
+const lineupDialog = ref(null);
+const lineupBatch = createDefaultLineupBatch(createTaskDeps());
+const openDefaultLineup = () => lineupDialog.value.open(
+  selectedTokens.value.map(id => ({ id, name: tokens.value.find(t => t.id === id)?.name || id })),
+  batchSettings.petMergeMaxColor,
+);
 const tasksItem = createTasksItem(createTaskDeps());
 const { batchAltAccountRefine } = createTasksRefine(createTaskDeps());
 const { batchClaimCollectionRewards, batchClaimCardCollectionRewards } = createTasksCollectionRewards(createTaskDeps());

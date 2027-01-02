@@ -7,7 +7,7 @@ import { ref, toRaw } from "vue";
 
 const source = await readFile(new URL("../src/stores/tokenStore.ts", import.meta.url), "utf8");
 const ast = ts.createSourceFile("store.ts", source, ts.ScriptTarget.Latest, true);
-const names = new Set(["acquireConnectionLock", "releaseConnectionLock", "createWebSocketConnection", "closeWebSocketConnectionAsync"]);
+const names = new Set(["acquireConnectionLock", "releaseConnectionLock", "createWebSocketConnection", "closeWebSocketConnectionAsync", "handleGameMessage", "borrowRoleSession", "getWebSocketStatus"]);
 const pieces = [];
 function visit(node) {
   if (ts.isVariableStatement(node) && node.declarationList.declarations.some(row => names.has(row.name.getText(ast)))) pieces.push(node.getText(ast));
@@ -27,7 +27,9 @@ function fixture() {
     parseBase64Token: token => ({ success: true, data: { actualToken: token } }),
     validateToken: () => true,
     attemptTokenRefresh: async id => { refreshes.push(id); },
-    handleGameMessage: () => {},
+    gameTokens: ref([{ id: "a" }]), gameData: {}, events: [],
+    emitPlus() {}, updateToken() {},
+    syncRandomSeedFromStatistics() { context.events.push("seed"); },
     localStorage: { removeItem() {} },
     clearTimeout() {},
     setTimeout: callback => queueMicrotask(callback),
@@ -35,12 +37,12 @@ function fixture() {
       constructor() { clients.push(this); this.connected = false; }
       init() {}
       disconnect() { this.connected = false; this.onDisconnect({ code: 1006 }); }
-      send() {}
+      send(cmd) { context.events.push(cmd); }
       setMessageListener(listener) { this.listener = listener; }
     },
   };
   vm.createContext(context);
-  vm.runInContext(js + "\nglobalThis.api={createWebSocketConnection,closeWebSocketConnectionAsync};", context);
+  vm.runInContext(js + "\nglobalThis.api={createWebSocketConnection,closeWebSocketConnectionAsync,borrowRoleSession,getWebSocketStatus};", context);
   return { ...context, clients, cross, refreshes };
 }
 test("关闭握手未完成连接释放连接锁，批量关闭不触发后台刷新", async () => {
@@ -86,4 +88,43 @@ test("普通页面握手失败仍可自动刷新，批量连接由重试流程�
     await client.onDisconnect({ code: 1006 });
     assert.equal(f.refreshes.length, autoRefreshOnFailure ? 1 : 0);
   }
+});
+
+test("默认阵容借用当前连接期间不刷新凭据、不改头像或同步随机种子，归还后恢复", async () => {
+  const f = fixture(), owner = Symbol();
+  const client = await f.api.createWebSocketConnection("a", "saved");
+  client.onConnect();
+  const release = f.api.borrowRoleSession("a", owner);
+  assert.throws(() => f.api.borrowRoleSession("a", Symbol()), /忙/);
+  const response = { cmd: "role_getroleinforesp", getData: () => ({ role: { headImg: "sample" } }) };
+  client.listener(response);
+  assert.equal(f.api.getWebSocketStatus("a", owner), "connected");
+  assert.deepEqual(f.events, ["role_getroleinfo"]);
+  client.listener({ error: "token expired" });
+  assert.deepEqual(f.refreshes, []);
+  release();
+  client.listener(response);
+  client.listener({ error: "token expired" });
+  assert.deepEqual(f.events, ["role_getroleinfo", "seed"]);
+  assert.deepEqual(f.refreshes, ["a"]);
+});
+
+test("默认阵容只关闭本次创建的连接，排队中的连接不能替换其他任务", async () => {
+  const f = fixture(), owner = Symbol();
+  const open = () => f.api.createWebSocketConnection("a", "temporary", null, {
+    managedRoleSession: owner, autoRefreshOnFailure: false,
+  });
+  const client = await open();
+  client.onConnect();
+  assert.deepEqual(f.events, []);
+  await f.api.closeWebSocketConnectionAsync("a", true, owner);
+  const other = await f.api.createWebSocketConnection("a", "other");
+  other.onConnect();
+  assert.equal(await open(), null);
+  await f.api.closeWebSocketConnectionAsync("a", true, owner);
+  assert.equal(f.clients.length, 2);
+  assert.equal(f.api.getWebSocketStatus("a"), "connected");
+  assert.equal(f.api.getWebSocketStatus("a", owner), "disconnected");
+  assert.equal(toRaw(f.wsConnections.value.a.client), other);
+  assert.equal(f.connectionLocks.value.a_connect, undefined);
 });

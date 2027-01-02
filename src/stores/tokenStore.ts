@@ -41,6 +41,7 @@ declare interface TokenData {
 }
 
 declare interface WebSocketConnection {
+  managedRoleSession?: symbol;
   status:
     "connecting" | "connected" | "disconnecting" | "disconnected" | "error";
   client: XyzwWebSocketClient | null;
@@ -403,6 +404,7 @@ export const useTokenStore = defineStore("tokens", () => {
     tokenId: string,
     message: ProtoMsg,
     client: any,
+    managedRoleSession = false,
   ) => {
     try {
       if (!message) {
@@ -422,6 +424,7 @@ export const useTokenStore = defineStore("tokens", () => {
             };
           }
 
+          if (managedRoleSession) return;
           const gameToken = gameTokens.value.find((t) => t.id === tokenId);
           if (gameToken) {
             // 调用统一的Token刷新逻辑
@@ -440,6 +443,7 @@ export const useTokenStore = defineStore("tokens", () => {
       const body = message.getData();
 
       if (cmd === "role_getroleinforesp") {
+        if (managedRoleSession) return;
         syncRandomSeedFromStatistics(tokenId, body, client);
 
         // 更新头像
@@ -672,7 +676,7 @@ export const useTokenStore = defineStore("tokens", () => {
     tokenId: string,
     base64Token: string,
     customWsUrl = null,
-    options: { autoRefreshOnFailure?: boolean } = {},
+    options: { autoRefreshOnFailure?: boolean; managedRoleSession?: symbol } = {},
   ) => {
     wsLogger.info(`开始创建连接: ${tokenId}`);
 
@@ -688,6 +692,12 @@ export const useTokenStore = defineStore("tokens", () => {
       const crossTabState = checkCrossTabConnection(tokenId);
       if (crossTabState) {
         wsLogger.debug(`跳过创建，其他标签页已有连接: ${tokenId}`);
+        releaseConnectionLock(tokenId, "connect");
+        return null;
+      }
+
+      // 登录排队期间可能已有其他任务连接。取得连接锁后再次核对。
+      if (options.managedRoleSession && ["connected", "connecting", "disconnecting"].includes(wsConnections.value[tokenId]?.status || "")) {
         releaseConnectionLock(tokenId, "connect");
         return null;
       }
@@ -716,9 +726,11 @@ export const useTokenStore = defineStore("tokens", () => {
 
       const wsUrl = customWsUrl || baseWsUrl;
 
-      wsLogger.debug(
-        `Token: ${actualToken.substring(0, 10)}...${actualToken.slice(-4)}`,
-      );
+      if (!options.managedRoleSession) {
+        wsLogger.debug(
+          `Token: ${actualToken.substring(0, 10)}...${actualToken.slice(-4)}`,
+        );
+      }
 
       // 7. 创建新的WebSocket客户端（增强版）
       const wsClient = new XyzwWebSocketClient({
@@ -730,6 +742,7 @@ export const useTokenStore = defineStore("tokens", () => {
       // 8. 设置连接状态（带会话ID）
       wsConnections.value[tokenId] = {
         client: wsClient,
+        managedRoleSession: options.managedRoleSession,
         status: "connecting",
         tokenId,
         wsUrl,
@@ -762,7 +775,7 @@ export const useTokenStore = defineStore("tokens", () => {
         releaseConnectionLock(tokenId, "connect");
         localStorage.removeItem("xyzw_chat_msg_list");
         try {
-          wsClient.send("role_getroleinfo");
+          if (!options.managedRoleSession) wsClient.send("role_getroleinfo");
         } catch (error) {
           wsLogger.warn(`初始化角色信息请求失败 [${tokenId}]`, error);
         }
@@ -811,7 +824,7 @@ export const useTokenStore = defineStore("tokens", () => {
             data: message,
             cmd: message?.cmd,
           };
-          handleGameMessage(tokenId, message, wsClient);
+          handleGameMessage(tokenId, message, wsClient, Boolean(wsConnections.value[tokenId]?.managedRoleSession));
         }
       });
 
@@ -829,7 +842,7 @@ export const useTokenStore = defineStore("tokens", () => {
   };
 
   // 异步版本的关闭连接（优雅关闭）
-  const closeWebSocketConnectionAsync = async (tokenId: string, releaseConnectLock = true) => {
+  const closeWebSocketConnectionAsync = async (tokenId: string, releaseConnectLock = true, owner?: symbol) => {
     const lockAcquired = await acquireConnectionLock(tokenId, "disconnect");
     if (!lockAcquired) {
       wsLogger.warn(`无法获取断开连接锁: ${tokenId}`);
@@ -838,6 +851,7 @@ export const useTokenStore = defineStore("tokens", () => {
 
     try {
       const connection = wsConnections.value[tokenId];
+      if (owner && connection?.managedRoleSession !== owner) return;
       if (connection && connection.client) {
         wsLogger.debug(`开始优雅关闭连接: ${tokenId}`);
 
@@ -882,8 +896,21 @@ export const useTokenStore = defineStore("tokens", () => {
     });
   };
 
-  const getWebSocketStatus = (tokenId: string) => {
-    return wsConnections.value[tokenId]?.status || "disconnected";
+  const getWebSocketStatus = (tokenId: string, owner?: symbol) => {
+    const connection = wsConnections.value[tokenId];
+    if (owner && connection?.managedRoleSession !== owner) return "disconnected";
+    return connection?.status || "disconnected";
+  };
+
+  const borrowRoleSession = (tokenId: string, owner: symbol) => {
+    const connection = wsConnections.value[tokenId];
+    if (connection?.status !== "connected" || !connection.client || connection.managedRoleSession) {
+      throw Error("账号连接忙，请稍后再试");
+    }
+    connection.managedRoleSession = owner;
+    return () => {
+      if (connection.managedRoleSession === owner) delete connection.managedRoleSession;
+    };
   };
 
   // 获取WebSocket客户端
@@ -1567,6 +1594,7 @@ export const useTokenStore = defineStore("tokens", () => {
 
     // WebSocket方法
     refreshTokenCredentials,
+    borrowRoleSession,
     closeWebSocketConnectionAsync,
     createWebSocketConnection,
     closeWebSocketConnection,

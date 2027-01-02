@@ -31,7 +31,7 @@ class RateLimiter {
     this.requests = this.requests.filter((time) => time > cutoff);
   }
 
-  private async waitForSlot(): Promise<void> {
+  private async waitForSlot(check?: (delay: number) => void): Promise<void> {
     this.cleanOldRequests();
 
     if (this.requests.length < this.maxRequests) {
@@ -46,6 +46,7 @@ class RateLimiter {
       // 每秒更新一次剩余时间
       const updateInterval = 1000;
       const totalWaitTime = waitTime + 100;
+      check?.(totalWaitTime);
       const startTime = Date.now();
 
       const updateCallback = () => {
@@ -69,13 +70,14 @@ class RateLimiter {
       }
     }
 
-    return this.waitForSlot();
+    return this.waitForSlot(check);
   }
 
-  async schedule<T>(fn: () => Promise<T>): Promise<T> {
+  async schedule<T>(fn: () => Promise<T>, check?: (delay: number) => void): Promise<T> {
     this.queueSize++;
     try {
-      await this.waitForSlot();
+      await this.waitForSlot(check);
+      check?.(0);
       return fn();
     } finally {
       this.queueSize--;
@@ -97,7 +99,7 @@ export const scheduleAuthUserRequest = <T>(
   return authUserRateLimiter.schedule(fn);
 };
 
-export const transformToken = async (arrayBuffer: ArrayBuffer) => {
+export const transformToken = async (arrayBuffer: ArrayBuffer, check?: (delay: number) => void) => {
   return authUserRateLimiter.schedule(async () => {
     const res = await axios.post(
       "https://xxz-xyzw.hortorgames.com/login/authuser",
@@ -134,7 +136,7 @@ export const transformToken = async (arrayBuffer: ArrayBuffer) => {
       connId,
       isRestore: 0,
     });
-  });
+  }, check);
 };
 
 export const getServerList = async (arrayBuffer: ArrayBuffer) => {

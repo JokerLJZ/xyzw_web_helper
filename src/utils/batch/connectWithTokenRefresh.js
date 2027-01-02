@@ -23,21 +23,33 @@ function credentialExpiredError() {
 }
 
 /** 槽位由调用方持有：重试只替换连接，不重复取得/释放槽位。 */
-export async function connectWithTokenRefresh({ tokenId, getToken, tokenStore, waitForConnection, maxRetries = 2, reconnectDelay = 1000, shouldStop = () => false, sleep = ms => new Promise(resolve => setTimeout(resolve, ms)), log = () => {} }) {
+export async function connectWithTokenRefresh({ tokenId, getSessionToken, sessionOwner, getToken, tokenStore, waitForConnection, maxRetries = 2, reconnectDelay = 1000, shouldStop = () => false, sleep = ms => new Promise(resolve => setTimeout(resolve, ms)), log = () => {} }) {
   const checkStopped = () => {
     if (shouldStop()) { const error = new Error("批量任务已停止，取消连接重试"); error.interrupted = true; throw error; }
   };
+  const managed = typeof getSessionToken === "function";
+  const owner = managed ? sessionOwner ?? Symbol() : undefined;
   const close = () => tokenStore.closeWebSocketConnectionAsync
-    ? tokenStore.closeWebSocketConnectionAsync(tokenId)
+    ? tokenStore.closeWebSocketConnectionAsync(tokenId, true, owner)
     : tokenStore.closeWebSocketConnection(tokenId);
-  const retries = Math.max(0, Math.floor(Number(maxRetries) || 0));
+  // 明确接管的会话只连接一次。没有本账号的登录文件时，也不能按名称或来源地址重试。
+  const retries = managed ? 0 : Math.max(0, Math.floor(Number(maxRetries) || 0));
   let refreshed = false;
   for (let attempt = 0; attempt <= retries; attempt++) {
     checkStopped();
+    const temporaryToken = managed ? await getSessionToken() : null;
+    if (managed) checkStopped();
     const token = getToken(tokenId);
     if (!token) throw new Error("账号已移除，取消连接");
     // 批量流程自行控制刷新和重试，避免握手回调自动刷新、切换账号并发重连。
-    await tokenStore.createWebSocketConnection(tokenId, token.token, token.wsUrl, { autoRefreshOnFailure: false });
+    if (managed && token.wsUrl) throw new Error("不支持自定义连接地址");
+    if (managed && ["connecting", "connected", "disconnecting"].includes(tokenStore.getWebSocketStatus?.(tokenId)))
+      throw new Error("账号连接忙，请稍后再试");
+    const client = await tokenStore.createWebSocketConnection(tokenId, temporaryToken ?? token.token, token.wsUrl, {
+      autoRefreshOnFailure: false,
+      ...(managed && { managedRoleSession: owner }),
+    });
+    if (managed && !client) throw new Error("未取得独立连接，请稍后再试");
     const connected = await waitForConnection(tokenId);
     checkStopped();
     if (connected) return true;
