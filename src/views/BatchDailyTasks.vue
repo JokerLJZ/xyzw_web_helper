@@ -677,6 +677,9 @@
                 >
                   批量升级武将
                 </n-button>
+                <n-button size="small" @click="openDefaultLineup" :disabled="isRunning || selectedTokens.length === 0">
+                  默认阵容
+                </n-button>
                 <n-button
                   size="small"
                   @click="batchAutoStarBook"
@@ -1033,6 +1036,7 @@
     </div>
 
     <!-- Settings Modal -->
+    <DefaultLineupDialog ref="lineupDialog" :preview="lineupBatch.preview" :submit="lineupBatch.submit" />
     <RechargeExchangeDialog v-model:show="rechargeExchangeOpen" :preset="true" :previews="rechargeExchangePreviews" @execute="batchRechargeExchange" />
     <RechargeExchangeDialog v-model:show="blessingShopOpen" preset title="赐福活动商店兑换" :previews="blessingShopPreviews" @execute="batchBlessingShopExchange" />
     <RechargeExchangeDialog v-model:show="photoExchangeOpen" preset title="闲来入镜商店兑换" :previews="photoExchangePreviews" @execute="batchPhotoExchange" />
@@ -3944,6 +3948,8 @@ import SaltBattleSettings from "@/components/SaltBattleSettings.vue";
 import { createTasksSaltBattle } from "@/utils/batch/tasksSaltBattle.js";
 import { DEFAULT_SALT_BATTLE_SETTINGS } from "@/utils/saltWarRunner.js";
 import { connectWithTokenRefresh } from "@/utils/batch/connectWithTokenRefresh.js";
+import DefaultLineupDialog from "@/components/DefaultLineupDialog.vue";
+import { createDefaultLineupBatch } from "@/utils/defaultLineup/batch.js";
 import RechargeExchangeDialog from "@/components/RechargeExchangeDialog.vue";
 import { createTasksRecharge } from "@/utils/batch/tasksRecharge.js";
 import { loadBlessingShopCatalog, exchangeBlessingItems } from "@/utils/blessingShop.js";
@@ -8250,6 +8256,12 @@ const {
   batchMergeItems,
 } = tasksTower;
 
+const lineupDialog = ref(null);
+const lineupBatch = createDefaultLineupBatch(createTaskDeps());
+const openDefaultLineup = () => lineupDialog.value.open(
+  selectedTokens.value.map(id => ({ id, name: tokens.value.find(t => t.id === id)?.name || id })),
+  batchSettings.petMergeMaxColor,
+);
 const tasksItem = createTasksItem(createTaskDeps());
 const { batchAltAccountRefine } = createTasksRefine(createTaskDeps());
 const { batchClaimCollectionRewards, batchClaimCardCollectionRewards } = createTasksCollectionRewards(createTaskDeps());
