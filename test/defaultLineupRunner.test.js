@@ -1,4 +1,6 @@
 import { test } from "node:test";
+import { readFileSync } from "node:fs";
+import { runInNewContext } from "node:vm";
 import assert from "node:assert/strict";
 import {
   previewDefaultLineup,
@@ -127,6 +129,41 @@ test("预览只有三次查询且不返回角色原文，全部达标时重复�
   assert.deepEqual(f.writes, []);
 });
 
+test("预览忽略对象字段顺序，保留数值类型和技能槽顺序", async () => {
+  const f = fixture();
+  f.role.heroes[107].skin = { 1: { expiration: -1, active: true } };
+  f.role.heroes[107].awakeSkill = [true, true, false];
+  const { proof } = await f.preview();
+  f.role.book = { bookLastReward: 0, bookPoint: 0 };
+  f.role.heroes[107].skin = { 1: { active: true, expiration: -1 } };
+  assert.equal((await f.preview()).proof, proof);
+  f.role.heroes[107].awakeSkill.reverse();
+  await assert.rejects(f.run(proof), /重新预览/);
+  f.role.heroes[107].awakeSkill.reverse();
+  f.role.book.bookPoint = "0";
+  await assert.rejects(f.run(proof), /重新预览/);
+  assert.deepEqual(f.writes, []);
+});
+
+test("开包后红碎仍不足时，保留已核对的进度并跳过组队", async () => {
+  const f = fixture();
+  delete f.role.heroes[110];
+  delete f.role.battleTeam[1];
+  f.role.items[3001] = { quantity: 1 };
+  f.handle = () => {
+    delete f.role.items[3001];
+    return {};
+  };
+  const result = await f.run((await f.preview()).proof);
+  assert.equal(result.status, "skipped");
+  assert.match(result.reasons.join(" "), /已核对1次.*还缺8片/);
+  assert.deepEqual(
+    f.writes.map(([cmd]) => cmd),
+    ["item_openpack"],
+  );
+  assert.equal((await f.run((await f.preview()).proof)).writes, 0);
+});
+
 test("预览无写权限，拒绝身份错配、预算越界和任意命令", async () => {
   const f = fixture();
   const session = await openLineupSession(f.deps);
@@ -203,11 +240,15 @@ test("开包超时只回读一次，已生效不再发，未能证明就待核�
 });
 
 test("停止后仅核对在途操作，连接或身份改变时禁止继续", async () => {
-  for (const mode of ["stop", "socket", "identity", "refused"]) {
+  for (const mode of ["stop", "socket", "identity", "refused", "unsent"]) {
     const f = fixture();
     f.role.items[3001] = { quantity: 1 };
     f.role.heroes[107].isActive = false;
     f.handle = () => {
+      if (mode === "unsent") {
+        f.stopped = true;
+        throw Object.assign(Error("批次已停止"), { beforeSend: true });
+      }
       if (mode === "refused") return { code: 1001 };
       delete f.role.items[3001];
       if (mode === "stop") f.stopped = true;
@@ -217,8 +258,11 @@ test("停止后仅核对在途操作，连接或身份改变时禁止继续", as
     };
     const run = f.run((await f.preview()).proof);
     if (mode === "stop") {
-      assert.equal((await run).stopped, true);
+      assert.equal((await run).status, "stopped");
       assert.equal(f.calls.at(-1), "role_getroleinfo");
+    } else if (mode === "unsent") {
+      assert.equal((await run).status, "stopped");
+      assert.equal(f.calls.at(-1), "item_openpack");
     } else if (mode === "refused") await assert.rejects(run, /被拒绝/);
     else await assert.rejects(run, (err) => err.uncertain === true);
     assert.equal(f.writes.length, 1);
@@ -351,6 +395,82 @@ test("Map 与对象形式的预览一致，库存、英雄、棋盘和图鉴变�
   assert.equal((await f.preview()).red, 9);
   f.role.items.set("3201", { quantity: 10 });
   await assert.rejects(f.preview(), /重复编号/);
+});
+
+test("定时健康检查不释放正在执行或清理连接的默认阵容", async () => {
+  const view = readFileSync(
+    new URL("../src/views/BatchDailyTasks.vue", import.meta.url),
+    "utf8",
+  );
+  const check = view.match(/const healthCheck = \(\) => \{[\s\S]*?\n\};/)[0];
+  const isRunning = { value: false };
+  const shouldStop = { value: false };
+  const pending = Promise.withResolvers();
+  const cleanup = Promise.withResolvers();
+  const calls = [];
+  const lineupBatch = createDefaultLineupBatch({
+    tokens: { value: [{ id: "a" }, { id: "b" }] },
+    isRunning,
+    shouldStop,
+    currentRunningTokenId: { value: null },
+    tokenStatus: { value: {} },
+    tokenStore: {
+      closeWebSocketConnectionAsync: () => cleanup.promise,
+    },
+    releaseConnectionSlot: () => calls.push("release"),
+    ensureConnection: async (id, _, onSlot, opts) => {
+      calls.push(id);
+      onSlot(true);
+      await pending.promise;
+      opts.beforeConnect();
+    },
+    message: { warning() {}, error() {} },
+    addLog() {},
+  });
+  const healthCheck = runInNewContext(check + "\nhealthCheck", {
+    isRunning,
+    lineupBatch,
+    intervalId: { value: 1 },
+    lastTaskExecution: Date.now() - 660000,
+    batchSettings: {},
+    addLog() {},
+  });
+  const request = { approvals: [{ id: "a" }, { id: "b" }] };
+  assert.equal(lineupBatch.submit(request), true);
+  healthCheck();
+  assert.equal(isRunning.value, true);
+  assert.equal(lineupBatch.submit(request), false);
+  const unmount = runInNewContext(
+    view.match(/onBeforeUnmount\(\(\) => \{[\s\S]*?\n\}\);/)[0],
+    {
+      onBeforeUnmount: (fn) => fn,
+      lineupBatch,
+      shouldStop,
+      countdownInterval: null,
+      intervalId: { value: null },
+      healthCheckInterval: null,
+      $emit: { off() {} },
+      document: { removeEventListener() {} },
+      handleVisibilityLogScroll() {},
+      handleTokenRefreshWaiting() {},
+    },
+  );
+  unmount();
+  assert.equal(shouldStop.value, true);
+  pending.resolve();
+  await new Promise((resolve) => setImmediate(resolve));
+  healthCheck();
+  assert.equal(isRunning.value, true);
+  cleanup.resolve();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(calls, ["a", "release"]);
+  assert.equal(isRunning.value, false);
+  isRunning.value = true;
+  healthCheck();
+  assert.equal(isRunning.value, false);
+  shouldStop.value = false;
+  unmount();
+  assert.equal(shouldStop.value, false);
 });
 
 test("上游提交立即返回，等待连接期间停止只释放已获得的连接，不处理下一账号", async () => {

@@ -90,7 +90,16 @@ async function fingerprint(account, ctx, quench, market, packs) {
     role.skinBook,
     role.book,
   ];
-  const bytes = new TextEncoder().encode(JSON.stringify(scope));
+  const serialized = JSON.stringify(scope, (_, value) => {
+    if (!value || typeof value !== "object" || Array.isArray(value))
+      return value;
+    return Object.fromEntries(
+      Object.keys(value)
+        .sort()
+        .map((key) => [key, value[key]]),
+    );
+  });
+  const bytes = new TextEncoder().encode(serialized);
   const digest = await crypto.subtle.digest("SHA-256", bytes);
   return Array.from(new Uint8Array(digest), (n) =>
     n.toString(16).padStart(2, "0"),
@@ -178,5 +187,16 @@ export async function runDefaultLineup(deps, approval) {
     if (error.uncertain || !ctx.stop()) throw error;
     ctx.log("已停止默认阵容，保留已核对的进度");
   }
-  return { reasons: ctx.reasons, stopped: ctx.stop(), writes: ctx.writes };
+  const { reasons, writes } = ctx;
+  const status = ctx.stop()
+    ? "stopped"
+    : ctx.incomplete || (!writes && reasons.length)
+      ? "skipped"
+      : "completed";
+  if (status === "skipped" && writes) {
+    const progress = `已核对${writes}次操作，部分培养未完成`;
+    reasons.unshift(progress);
+    ctx.log(progress, "warning");
+  }
+  return { status, reasons, writes };
 }

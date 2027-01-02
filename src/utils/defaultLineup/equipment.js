@@ -243,7 +243,7 @@ export async function upgradeResearch(ctx) {
       ? Number.isSafeInteger(legionId) && legionId !== 0
       : typeof legionId === "string" && /^-?[1-9]\d*$/.test(legionId))
   )
-    return ctx.partial("未加入俱乐部，跳过科技");
+    return ctx.partial("未加入俱乐部，跳过科技", { optional: true });
   const works = [...new Set(ORDER.map((id) => config.HeroConf?.[id]?.work))];
   if (works.join(",") !== "1,4,6" || config.ConstantConf?.legionCoin !== 1014)
     return ctx.partial("职业或科技消耗配置不匹配");

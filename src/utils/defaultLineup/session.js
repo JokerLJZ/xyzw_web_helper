@@ -69,6 +69,7 @@ export async function openLineupSession({
   initial,
   stop,
   log = () => {},
+  readbackParams = () => ({}),
   loadConfig = loadOfficialTaskConfig,
   gate = createFormationRequestGate(),
   wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
@@ -138,8 +139,10 @@ export async function openLineupSession({
     read,
     reasons,
     writes: 0,
+    incomplete: false,
     wait,
-    partial(message) {
+    partial(message, { optional = false } = {}) {
+      if (!optional) ctx.incomplete = true;
       reasons.push(message);
       log(message, "warning");
     },
@@ -168,7 +171,7 @@ export async function openLineupSession({
           return request(command, params);
         });
       } catch (error) {
-        if (!sent) throw error;
+        if (!sent || error?.beforeSend === true) throw error;
         if (
           error?.cmd === command &&
           Number.isInteger(error.code) &&
@@ -180,7 +183,7 @@ export async function openLineupSession({
       try {
         const info = await gate(id, () => {
           connected();
-          return request("role_getroleinfo", {});
+          return request("role_getroleinfo", readbackParams(id));
         });
         ctx.role = checkIdentity(info.role, account);
         confirmed = verify(ctx.role, before, response) === true;

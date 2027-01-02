@@ -6058,7 +6058,7 @@ const healthCheck = () => {
   }
 
   // Add a safety mechanism to prevent isRunning from being stuck
-  if (isRunning.value) {
+  if (isRunning.value && !lineupBatch.active) {
     const now = Date.now();
     const tenMinutesAgo = now - 10 * 60 * 1000; // 10 minutes ago
     if (lastTaskExecution && lastTaskExecution < tenMinutesAgo) {
@@ -6262,6 +6262,7 @@ onMounted(() => {
 
 // Cleanup countdown interval on unmount
 onBeforeUnmount(() => {
+  if (lineupBatch.active) shouldStop.value = true;
   document.removeEventListener("visibilitychange", handleVisibilityLogScroll);
 
   if (countdownInterval) {

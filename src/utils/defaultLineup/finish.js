@@ -20,7 +20,7 @@ const count = (role, id) => role.items[id]?.quantity ?? 0;
 
 export async function mergePets(ctx) {
   if (!ctx.role.petData?.pets) {
-    ctx.partial("尚无宠物棋盘，跳过宠物合成");
+    ctx.partial("尚无宠物棋盘，跳过宠物合成", { optional: true });
     return;
   }
   const result = await runPetMerge({

@@ -10,6 +10,7 @@ export function createDefaultLineupBatch(deps) {
     currentRunningTokenId,
     addLog,
   } = deps;
+  let active = false;
   async function visit(id, cancelled, approval) {
     const token = tokens.value.find((t) => t.id === id);
     if (!token || token.wsUrl) throw Error("账号不可用");
@@ -61,13 +62,15 @@ export function createDefaultLineupBatch(deps) {
   }
 
   async function run(action) {
-    if (isRunning.value) throw Error("已有任务正在执行");
+    if (active || isRunning.value) throw Error("已有任务正在执行");
+    active = true;
     isRunning.value = true;
     shouldStop.value = false;
     try {
       return await action();
     } finally {
       currentRunningTokenId.value = null;
+      active = false;
       isRunning.value = false;
     }
   }
@@ -83,11 +86,7 @@ export function createDefaultLineupBatch(deps) {
       tokenStatus.value[id] = "running";
       try {
         const result = await visit(id, () => false, { ...options, proof });
-        tokenStatus.value[id] = result.stopped
-          ? "stopped"
-          : !result.writes && result.reasons.length
-            ? "skipped"
-            : "completed";
+        tokenStatus.value[id] = result.status;
       } catch (error) {
         tokenStatus.value[id] = shouldStop.value ? "stopped" : "failed";
         addLog({
@@ -99,9 +98,12 @@ export function createDefaultLineupBatch(deps) {
     }
   }
   return {
+    get active() {
+      return active;
+    },
     preview: (id, cancelled) => run(() => visit(id, cancelled)),
     submit(options) {
-      if (isRunning.value) {
+      if (active || isRunning.value) {
         deps.message.warning("已有任务正在执行");
         return false;
       }
