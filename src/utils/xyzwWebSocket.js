@@ -208,6 +208,7 @@ export function registerDefaultCommands(reg) {
     .register("hall_getinfo")
     .register("friend_list")
     .register("friend_remove")
+    .register("friend_batchremove")
     .register("friend_apply")
     .register("friend_applylist")
     .register("friend_agree")
@@ -1381,7 +1382,7 @@ export class XyzwWebSocketClient {
       apex_taskclaimresp: "apex_taskclaim",
       hero_recruitresp: "hero_recruit",
       hall_getinforesp: "hall_getinfo",
-      friend_resp: ["friend_list", "friend_remove"],
+      friend_resp: ["friend_list", "friend_remove", "friend_batchremove"],
       friend_applylistresp: ["friend_applylist", "friend_agree"],
       friend_applyresp: "friend_apply",
       friend_getextresp: "friend_getext",
