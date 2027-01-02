@@ -207,6 +207,16 @@ export function registerDefaultCommands(reg) {
     .register("feudatory_exiled")
     .register("hall_getinfo")
     .register("friend_list")
+    .register("friend_remove")
+    .register("friend_apply")
+    .register("friend_applylist")
+    .register("friend_agree")
+    .register("friend_getext")
+    .register("hall_buyenergy")
+    .register("fight_startbottle")
+    .register("bottle_cancel")
+    .register("bottle_claim")
+    .register("bottlehelper_delete")
     .register("arena_startarea")
     .register("fight_startlevel") // 获取 battleVersion
     .register("fight_calcleveltime") // 计算主线关卡战斗时长
@@ -1370,6 +1380,14 @@ export class XyzwWebSocketClient {
       apex_voteresp: "apex_vote",
       apex_taskclaimresp: "apex_taskclaim",
       hero_recruitresp: "hero_recruit",
+      hall_getinforesp: "hall_getinfo",
+      friend_resp: ["friend_list", "friend_remove"],
+      friend_applylistresp: ["friend_applylist", "friend_agree"],
+      friend_applyresp: "friend_apply",
+      friend_getextresp: "friend_getext",
+      fight_startbottleresp: "fight_startbottle",
+      bottle_cancelresp: "bottle_cancel",
+      bottlehelper_deleteresp: "bottlehelper_delete",
       friend_batchresp: "friend_batch",
       system_claimhanguprewardresp: "system_claimhangupreward",
       system_hangupupgraderesp: "system_hangupupgrade",
@@ -1533,9 +1551,10 @@ export class XyzwWebSocketClient {
 
       legion_researchresp: ["legion_research", "legion_resetresearch"],
       syncresp: [
-        "trump_transsave",
+        "hall_buyenergy",
         "role_asyncclaimreward",
         "book_claimskinpoint",
+        "trump_transsave",
         "system_mysharecallback",
         "task_claimdailypoint",
         "task_checkdailytask",
@@ -1553,6 +1572,7 @@ export class XyzwWebSocketClient {
         "lordweapon_upgradepassiveskilllevel",
       ],
       syncrewardresp: [
+        "bottle_claim",
         "lordweapon_claimopenreward",
         "linkcard_claimpackprocessreward",
         "linkcard_claimseriesreward",
