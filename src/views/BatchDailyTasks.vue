@@ -8029,9 +8029,11 @@ const ensureConnection = async (tokenId, maxRetries = 2, onSlotChange = null, op
   }
 
   let acquiredSlot = false;
+  const scope = options.roleScope;
   try {
   const status = tokenStore.getWebSocketStatus(tokenId);
   let connected = status === "connected";
+  if (connected && scope) scope.release = tokenStore.borrowRoleSession(tokenId, scope.owner);
 
   if (!connected) {
     // 等待连接槽位，限制并发连接数
@@ -8053,6 +8055,8 @@ const ensureConnection = async (tokenId, maxRetries = 2, onSlotChange = null, op
     await options.beforeConnect?.();
     connected = await connectWithTokenRefresh({
       tokenId,
+      getSessionToken: options.getSessionToken,
+      sessionOwner: scope?.owner,
       getToken: (id) => tokens.value.find((token) => token.id === id),
       tokenStore,
       waitForConnection: id => waitForConnection(id, undefined, options.restoringBottles),
@@ -8065,6 +8069,8 @@ const ensureConnection = async (tokenId, maxRetries = 2, onSlotChange = null, op
 
   // Reused connections also pass the task's startup gate before initialization.
   await options.beforeConnect?.();
+  if (scope && tokenStore.getWebSocketStatus(tokenId, scope.owner) !== "connected")
+    throw Error("账号连接已切换，请重新预览");
   // 连接成功，槽位保持占用，直到任务完成后手动释放
 
   // Initialize Game Data (Critical for Battle Version and Session)
@@ -8110,7 +8116,7 @@ const ensureConnection = async (tokenId, maxRetries = 2, onSlotChange = null, op
   } catch (error) {
     if (acquiredSlot) {
       try {
-        if (tokenStore.closeWebSocketConnectionAsync) await tokenStore.closeWebSocketConnectionAsync(tokenId);
+        if (tokenStore.closeWebSocketConnectionAsync) await tokenStore.closeWebSocketConnectionAsync(tokenId, true, scope?.owner);
         else tokenStore.closeWebSocketConnection(tokenId);
       }
       finally {

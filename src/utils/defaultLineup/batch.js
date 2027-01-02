@@ -21,6 +21,7 @@ export function createDefaultLineupBatch(deps) {
       roleId: token.roleId,
     };
     let acquired = false;
+    const scope = { owner: Symbol() };
     const log = (text, type = "info") =>
       addLog({
         time: new Date().toLocaleTimeString(),
@@ -36,6 +37,11 @@ export function createDefaultLineupBatch(deps) {
         },
         {
           readOnly: true,
+          roleScope: scope,
+          async getSessionToken() {
+            const { roleSession } = await import("../roleSession.js");
+            return roleSession(store, id, () => shouldStop.value || cancelled());
+          },
           beforeConnect() {
             if (shouldStop.value || cancelled()) throw Error("任务已停止");
           },
@@ -51,9 +57,10 @@ export function createDefaultLineupBatch(deps) {
       if (approval) return await runDefaultLineup(args, approval);
       return await previewDefaultLineup(args);
     } finally {
+      scope.release?.();
       if (acquired) {
         try {
-          await store.closeWebSocketConnectionAsync(id);
+          await store.closeWebSocketConnectionAsync(id, true, scope.owner);
         } finally {
           deps.releaseConnectionSlot();
         }
