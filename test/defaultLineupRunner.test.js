@@ -450,3 +450,49 @@ test("登录回包自动修改账号区服时仍按连接前的身份核对", as
   );
   assert.deepEqual(f.calls, []);
 });
+
+test("同一客户端换了底层连接就停止，不能在重连后的角色快照上结算", async () => {
+  for (const phase of ["before", "during", "readback"]) {
+    const f = fixture();
+    f.client.socket = {};
+    f.role.items[3001] = { quantity: 1 };
+    const { proof } = await f.preview();
+    const send = f.store.sendMessageWithPromise;
+    f.store.sendMessageWithPromise = async (...args) => {
+      const result = await send(...args);
+      if (
+        (phase === "before" && args[1] === "activity_get") ||
+        (phase === "during" && args[1] === "item_openpack") ||
+        (phase === "readback" &&
+          args[1] === "role_getroleinfo" &&
+          f.writes.length)
+      )
+        f.client.socket = {};
+      return result;
+    };
+    f.handle = () => {
+      delete f.role.items[3001];
+      return {};
+    };
+    if (phase === "before") await assert.rejects(f.run(proof), /连接已断开/);
+    else await assert.rejects(f.run(proof), (err) => err.uncertain === true);
+    assert.equal(f.writes.length, phase === "before" ? 0 : 1);
+    if (phase === "during") assert.equal(f.calls.at(-1), "item_openpack");
+  }
+});
+
+test("数字传输异常不能当成游戏拒绝，只有回读确认才可继续", async () => {
+  for (const applied of [true, false]) {
+    const f = fixture();
+    f.role.items[3001] = { quantity: 1 };
+    f.handle = () => {
+      if (applied) delete f.role.items[3001];
+      throw Object.assign(Error("closed"), { code: 1006 });
+    };
+    const run = f.run((await f.preview()).proof);
+    if (applied) assert.equal((await run).writes, 1);
+    else await assert.rejects(run, (err) => err.uncertain === true);
+    assert.equal(f.writes.length, 1);
+    assert.equal(f.calls.at(-1), "role_getroleinfo");
+  }
+});

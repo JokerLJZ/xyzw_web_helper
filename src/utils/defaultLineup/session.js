@@ -75,13 +75,18 @@ export async function openLineupSession({
 }) {
   const id = account.id;
   const client = store.getWebSocketClient(id);
+  const socket = client?.socket;
   const connected = () => {
     if (
       !client ||
+      client.connected === false ||
+      client.socket !== socket ||
       store.getWebSocketClient(id) !== client ||
       store.getWebSocketStatus(id) !== "connected"
     )
-      throw Error("连接已断开，请重新预览");
+      throw Object.assign(Error("连接已断开，请重新预览"), {
+        connectionLost: true,
+      });
   };
   const active = () => {
     if (stop()) throw Error("任务已停止");
@@ -94,10 +99,12 @@ export async function openLineupSession({
       params,
       15000,
     );
+    connected();
     if (!result) throw Error(`${command} 未收到响应`);
     if (result.code != null && result.code !== 0)
       throw Object.assign(Error(`${command} 请求未成功`), {
         code: result.code,
+        cmd: command,
       });
     return activityBody(result);
   }
@@ -162,7 +169,11 @@ export async function openLineupSession({
         });
       } catch (error) {
         if (!sent) throw error;
-        if (Number.isInteger(error?.code) && error.code > 0)
+        if (
+          error?.cmd === command &&
+          Number.isInteger(error.code) &&
+          error.code > 0
+        )
           throw Error(`${command} 被拒绝，错误码 ${error.code}`);
       }
       let confirmed = false;

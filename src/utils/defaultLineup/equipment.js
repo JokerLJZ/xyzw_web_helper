@@ -32,7 +32,7 @@ async function marketWindow(ctx) {
   try {
     rows = (await ctx.read("activity_get", {}))?.activity?.activity;
   } catch (error) {
-    if (ctx.stop()) throw error;
+    if (ctx.stop() || error?.connectionLost) throw error;
     return null;
   }
   if (!Array.isArray(rows)) return null;
